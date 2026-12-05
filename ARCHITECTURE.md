@@ -14,6 +14,8 @@
 | Как читать ответ проверки (сертификат, регион, коды сайта) | `TlsOutcome`, `RegionVote`, `Soft` | `CheckVerdicts.kt` |
 | Что написано в названии конфига (белые/чёрные, спецназначение) | `ListHint` | `ListHint.kt` |
 | Режим «чёрные / белые списки», когда менять | `ModeDetector`, `ModeGate`, `WobbleGuard` | `ModeDetector.kt`, `ModeGate.kt` |
+| Писать ли результат проверки обхода, если сеть сменилась за время проверки | `BypassGuard` | `BypassGuard.kt`, `DirectProbe.kt` |
+| «Нет интернета» или «закрыты зарубежные адреса» (российские открывались в этой сети) | `OfflineVerdict` | `OfflineVerdict.kt`, `ModeDetector.kt` |
 | Сервер выбыл на время (страйки, 24 ч) | `Quarantine` | `Quarantine.kt` |
 | Порядок проверки источников и серверов | `SourceBench`, `ServerSearch` | `SourceBench.kt`, `ServerSearch.kt` |
 | Порядок кандидатов под цель | `Ranking` (+ теневая оценка `RankScore`) | `Ranking.kt`, `RankScore.kt` |
@@ -33,7 +35,19 @@
 | Автоудаление источника по 404/410 → `SourcePolicy.definitiveGone` | `SourcePolicy` (+ `planGone`, лимит 5; неокончательный код не стирает запомненный 404/410) | `SourceState.kt`, применяет `Collector.kt` |
 | Список сервисов для проверки | `CheckServices` (+ `ServiceBlocks`, `GoogleAi`, `GoogleDiag`, `GeoRules`: адреса сейчас в нескольких местах, свести в один каталог) | `ServiceCheck.kt`, `ServiceBlocks.kt`, `AppDomains.kt`, `GoogleDiag.kt`, `RegionBlock.kt` |
 | Кнопка «Остановить», цепочка этапов | `StopRequest` | `StopRequest.kt` |
-| Смена и перебор серверов в службе | расширения `PhoenixVpnService` | `ServiceFailover.kt` |
+| Смена и перебор серверов в службе: сама смена и поиск (`failover`, `failoverLocked`, `searchFor`) | расширения `PhoenixVpnService` | `ServiceFailover.kt` |
+| Порядок очереди и быстрые отборы перед сменой (`appAwareOrder`, `quickAlive`, `prefilterPicks`, `rememberGood`, `recordHist`) | расширения `PhoenixVpnService` | `ServiceOrder.kt` |
+| Умная смена и «Не работает» (`smartSwitch`, `fixCurrent`, `vetoCurrent`, `oracleClosed`, `markServiceClosed`, `openAppLabel`) | расширения `PhoenixVpnService` | `ServiceSmart.kt` |
+| Ручные переключения и смена режима вместо сервера (`switchTo`, `switchToModeServer`, `switchModeInsteadOfServer`, `applyModeIfChanged`) | расширения `PhoenixVpnService` | `ServiceSwitch.kt` |
+| Наблюдатели службы (девять `launch*`, `startMonitors`/`stopMonitors`) | расширения `PhoenixVpnService` | `ServiceMonitors.kt` |
+| Сторож долгой смены сервера (пишет в журнал, ничего не прерывает) | `SwitchWatchdog` (+ расширение `startSwitchWatchdog`) | `SwitchWatchdog.kt`, `ServiceWatchdog.kt` |
+| Сеть и режим в службе (`registerNetwork`, `onNetworkChanged`, `detectMode`, подсказка режима, `quickNetState`) | расширения `PhoenixVpnService` | `ServiceNetwork.kt` |
+| Статистика и простои службы (`statTick`, `stat`, `energy*`, `openOutage`, `closeOutage`) | расширения `PhoenixVpnService` | `ServiceStats.kt` |
+| Состояние VPN для интерфейса (`VpnPhase`, `VpnStatus`, `VpnState`, `isNoLinkNote`) | `VpnState` | `VpnState.kt` |
+| Выбор конфига для быстрого подключения | `QuickConnect` (+ `Pick`) | `QuickConnect.kt` |
+| Итоги поиска серверов (сохраняются разом) | `SearchSink` | `SearchSink.kt` |
+| Уведомление службы (`showForeground`, `stopForegroundCompat`) | расширения `PhoenixVpnService` | `ServiceNotify.kt` |
+| Туннель и обход приложений (`buildInterface`, `appRules`, `applyBypassNow`, `currentRoutes`, `findUid`) | расширения `PhoenixVpnService` | `ServiceTunnel.kt` |
 
 ## Ограничители и ворота («можно ли запускать сейчас»)
 Их много, часть отвечает на близкие вопросы. Перед новым ограничителем проверь, нельзя ли расширить один из этих.

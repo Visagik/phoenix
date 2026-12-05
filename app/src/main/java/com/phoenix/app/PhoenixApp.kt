@@ -33,6 +33,7 @@ class PhoenixApp : Application() {
         // и догоняет пропущенный сбор, если он не прошёл.
         // остатки оборванных записей (временные файлы) не нужны
         // почему система закрыла прошлый процесс (падение, ANR, лимит памяти Android 17) — в журнал, не на главном потоке
+        ExitStatePublisher.start(this) // состояние процесса для записи EXIT: пишется только при изменении, без таймера
         NetHooks.mem = { tag -> MemInfo.log(this, tag) }
         NetHooks.offline = { NetInfo.kind(this) == NetInfo.Kind.NONE }
         NetHooks.mobile = { NetInfo.kind(this) == NetInfo.Kind.MOBILE }

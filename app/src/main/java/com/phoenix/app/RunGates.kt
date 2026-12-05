@@ -10,6 +10,22 @@ object FailoverGate {
 
     fun offlineRecently(offlineAt: Long, now: Long): Boolean = offlineAt > 0 && now - offlineAt in 0..OFFLINE_WINDOW_MS
 
+    /** Сколько кругов «поиск → проба кандидата» делает одна смена сервера (первый круг и до двух повторов). */
+    const val MAX_SEARCH_ROUNDS = 3
+
+    /**
+     * Нужен ли ещё один круг поиска, если кандидаты прошлого круга ответили поиску, но через туннель связи не дали (разбор 3.9.68, П4:
+     * один такой кандидат прекращал смену при нетронутом бюджете). [round] — номер круга, который собираемся начать (2 или 3);
+     * [leftMs] — сколько осталось от общего времени смены.
+     */
+    fun retrySearch(round: Int, leftMs: Long): Boolean = round in 2..MAX_SEARCH_ROUNDS && leftMs >= FailoverBudget.MIN_STAGE_MS
+
+    /**
+     * Смена кончилась ничем, но VPN в это время выключают («Отключить» или отзыв): «не найден», пауза между попытками,
+     * статистика «нет сервера» и «подключено» поверх отключения не нужны (журнал Samsung 03.12 23:15:03: «проверено 0 из 6652 за 5 с», затем «VPN: отключено»).
+     */
+    fun abortedByDisconnect(wantRunning: Boolean): Boolean = !wantRunning
+
     fun modeSettling(switchedAt: Long, now: Long): Boolean = switchedAt > 0 && now - switchedAt in 0..MODE_SETTLE_MS
 
     /** Режим сменился, а служба ещё не переехала на его сервер: перебор шёл бы по конфигам не того режима. */

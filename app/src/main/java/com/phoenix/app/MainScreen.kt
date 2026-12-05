@@ -418,7 +418,7 @@ internal fun SettingsMenu(modeTitle: String, version: String, targetsCount: Int,
         "Серверы" to listOf(Page.COLLECT, Page.SOURCES, Page.SERVICES, Page.COUNTRIES),
         "Фишки и обучение" to listOf(Page.TIPS, Page.WHATSNEW, Page.INTRO),
         "Помощь и данные" to listOf(Page.DIAG, Page.BACKUP, Page.UPDATE),
-    ).map { (g, pages) -> g to pages.filter { !LiteProfile.ON || it !in setOf(Page.MODE, Page.TARGETS, Page.UPDATE) } }
+    ).map { (g, pages) -> g to pages.filter { !LiteProfile.ON || it !in setOf(Page.MODE, Page.TARGETS) } }
     fun icon(p: Page) = when (p) {
         Page.MODE -> Icons.Filled.Lock
         Page.CONNECTION -> Icons.Filled.Settings
@@ -476,7 +476,7 @@ internal fun SettingsMenu(modeTitle: String, version: String, targetsCount: Int,
             }
         }
         if (LiteProfile.ON) {
-            Text(tr("Лёгкий режим (сборка Lite): отключены белые списки, цели, обновления"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("Лёгкий режим (сборка Lite): отключены белые списки и цели"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         groups.forEach { (group, pages) ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

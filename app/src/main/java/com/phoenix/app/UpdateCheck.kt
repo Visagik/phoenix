@@ -1,7 +1,7 @@
 package com.phoenix.app
 
 /** Описание последнего релиза на GitHub (то, что нужно для плашки и уведомления). */
-data class ReleaseInfo(val tag: String, val url: String, val apkUrl: String, val notes: String, val apkSha256: String = "", val apkSize: Long = 0L, val signingSha256: String = "")
+data class ReleaseInfo(val tag: String, val url: String, val apkUrl: String, val notes: String, val apkSha256: String = "", val apkSize: Long = 0L, val signingSha256: String = "", val signingSet: Set<String> = emptySet(), val variantsBoth: Boolean = false)
 
 /**
  * Проверка новой версии приложения: чистая часть (разбор ответа GitHub и сравнение версий).
@@ -40,14 +40,55 @@ object UpdateCheck {
      */
     fun isOwnApk(url: String, lite: Boolean): Boolean = url.substringAfterLast('/').contains("lite", ignoreCase = true) == lite
 
+    /** Имя файла отладочной сборки: слово «debug» в ИМЕНИ файла (часть ссылки после последнего «/»). Правило имён — в RELEASING.md. */
+    fun isDebugApk(url: String): Boolean = url.substringAfterLast('/').contains("debug", ignoreCase = true)
+
+    /** Канал обновлений: «debug» — для тестировщиков; всё остальное (в том числе «ещё не выбирал») — обычная версия. */
+    const val CHANNEL_RELEASE = "release"
+    const val CHANNEL_DEBUG = "debug"
+
+    /**
+     * Какой файл брать из релиза. Среди своих ([isOwnApk]) при [channel] = «debug» — файл с «debug» в имени, иначе файл без «debug».
+     * Нужного нет (выпуск 3.9.69 и старые: один файл full) — первый свой, как раньше. У Lite один вариант, канал не учитывается.
+     * Пусто, если своих файлов нет.
+     */
+    fun pickApk(urls: List<String>, lite: Boolean, channel: String?): String {
+        val own = urls.filter { isOwnApk(it, lite) }
+        if (lite) return own.firstOrNull().orEmpty()
+        val wantDebug = channel == CHANNEL_DEBUG
+        return own.firstOrNull { isDebugApk(it) == wantDebug } ?: own.firstOrNull().orEmpty()
+    }
+
+    /** В релизе есть оба файла full (и с «debug», и без): только тогда имеет смысл предлагать переход на тот же номер другим вариантом. */
+    fun hasBothVariants(urls: List<String>, lite: Boolean): Boolean {
+        if (lite) return false
+        val own = urls.filter { isOwnApk(it, lite) }
+        return own.any { isDebugApk(it) } && own.any { !isDebugApk(it) }
+    }
+
+    /**
+     * Предложить ту же версию другим вариантом: канал выбран, в релизе есть оба файла, номер тот же, а установленный вариант
+     * ([installedDebug]) не совпадает с выбранным. Номер не меньше и подпись та же, поэтому Android такую установку разрешает.
+     * В Lite и без выбора — никогда.
+     */
+    fun sameVersionOffer(remoteTag: String, local: String, installedDebug: Boolean, channel: String?, variantsBoth: Boolean, lite: Boolean): Boolean {
+        if (lite || !variantsBoth) return false
+        if (channel != CHANNEL_RELEASE && channel != CHANNEL_DEBUG) return false
+        if (numbers(remoteTag).isEmpty() || numbers(local).isEmpty()) return false
+        if (isNewer(remoteTag, local) || isNewer(local, remoteTag)) return false
+        return installedDebug != (channel == CHANNEL_DEBUG)
+    }
+
     /** Ответ `releases/latest`; null — не похоже на релиз. Черновики и предрелизы API туда не отдаёт. */
-    fun parse(json: String, lite: Boolean = LiteProfile.ON): ReleaseInfo? {
+    fun parse(json: String, lite: Boolean = LiteProfile.ON, channel: String? = null): ReleaseInfo? {
         val tag = str(json, "tag_name")?.trim().orEmpty()
         if (tag.isEmpty() || tag.length > 40) return null
         val url = str(json, "html_url")?.takeIf { it.startsWith("https://github.com/") } ?: PAGE_URL
         // в релизе может быть несколько APK (full и Lite): берём первый СВОЕГО варианта, а не просто первый
-        val apkMatch = Regex("\"browser_download_url\"\\s*:\\s*\"(https://[^\"]+?\\.apk)\"").findAll(json)
-            .firstOrNull { isOwnApk(it.groupValues[1], lite) }
+        val apkMatches = Regex("\"browser_download_url\"\\s*:\\s*\"(https://[^\"]+?\\.apk)\"").findAll(json).toList()
+        val urls = apkMatches.map { it.groupValues[1] }
+        val picked = pickApk(urls, lite, channel)
+        val apkMatch = apkMatches.firstOrNull { it.groupValues[1] == picked && picked.isNotEmpty() }
         val apk = apkMatch?.groupValues?.get(1).orEmpty()
         // в описании файла контрольная сумма и размер идут ДО ссылки; берём то, что между предыдущей ссылкой (или началом) и этой
         var sha = ""
@@ -59,22 +100,28 @@ object UpdateCheck {
             size = Regex("\"size\"\\s*:\\s*(\\d{1,12})").findAll(own).lastOrNull()?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         }
         val body = str(json, "body") ?: ""
-        return ReleaseInfo(tag, url, apk, body.take(600), sha, size, signingFromNotes(body))
+        return ReleaseInfo(tag, url, apk, body.take(600), sha, size, signingFromNotes(body), signingSetFromNotes(body), hasBothVariants(urls, lite))
     }
 
     /**
      * Отпечаток ключа подписи новой версии из описания релиза: строка «Подпись: <sha256>» (или «Signing: …»), хеш из 64 символов, можно с двоеточиями.
      * Пусто — в описании не указан (тогда о смене ключа станет известно только после скачивания).
      */
-    fun signingFromNotes(body: String): String {
+    fun signingFromNotes(body: String): String = signingSetFromNotes(body).firstOrNull().orEmpty()
+
+    /**
+     * Все отпечатки из строк «Подпись / Signing / Signature» в порядке появления (с двоеточиями и без, в любом регистре).
+     * При ротации ключа в описании два отпечатка: первым — прежний (версии 3.9.65–3.9.68 берут первый найденный), вторым — новый.
+     */
+    fun signingSetFromNotes(body: String): Set<String> {
+        val out = LinkedHashSet<String>()
         for (line in body.lines()) {
             val l = line.lowercase()
             if (!(l.contains("подпись") || l.contains("signing") || l.contains("signature"))) continue
             val hex = line.replace(Regex("(?<=[0-9a-fA-F]{2}):(?=[0-9a-fA-F]{2})"), "")
-            val m = Regex("(?<![0-9a-zA-Z])[0-9a-fA-F]{64}(?![0-9a-zA-Z])").find(hex) ?: continue
-            return m.value.lowercase()
+            Regex("(?<![0-9a-zA-Z])[0-9a-fA-F]{64}(?![0-9a-zA-Z])").findAll(hex).forEach { out += it.value.lowercase() }
         }
-        return ""
+        return out
     }
 
     /** «v3.9.64» / «3.9.64-debug» → [3, 9, 64]; пустой список, если чисел нет. */
@@ -127,7 +174,12 @@ object UpdateCheck {
 object ReinstallPlan {
     /** По описанию релиза, до скачивания: известен отпечаток новой версии и он не совпал ни с одним из ключей установленной. */
     fun neededByRelease(ownCerts: Set<String>, releaseSigning: String): Boolean =
-        releaseSigning.isNotEmpty() && ownCerts.isNotEmpty() && ownCerts.none { it.equals(releaseSigning, ignoreCase = true) }
+        neededByRelease(ownCerts, if (releaseSigning.isEmpty()) emptySet() else setOf(releaseSigning))
+
+    /** Несколько отпечатков в описании (ротация): переустановка нужна, только если НИ ОДИН из них не совпал ни с одним ключом установленного приложения. */
+    fun neededByRelease(ownCerts: Set<String>, releaseSigning: Set<String>): Boolean =
+        releaseSigning.isNotEmpty() && ownCerts.isNotEmpty() &&
+            releaseSigning.none { r -> ownCerts.any { it.equals(r, ignoreCase = true) } }
 
     /** По скачанному файлу (надёжнее описания): ключи файла и установленной версии не пересекаются. */
     fun neededByFile(ownCerts: Set<String>, fileCerts: Set<String>): Boolean =

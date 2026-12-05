@@ -49,14 +49,9 @@ object Scheduler {
     fun ensureScheduled(context: Context) {
         scheduleNightly(context, replace = false)
         AlarmScheduler.arm(context)
-        if (LiteProfile.ON) {
-            // Lite: цели и обновления отключены; задачи, которые могли остаться, снимаем
-            TargetsWorker.cancelAll(context)
-            UpdateChecker.cancel(context)
-        } else {
-            TargetsWorker.schedulePeriodic(context)
-            UpdateChecker.schedule(context)
-        }
+        // обновления проверяются и в Lite (с 3.9.69 в одном выпуске с full); цели в Lite отключены, оставшиеся задачи снимаем
+        if (LiteProfile.ON) TargetsWorker.cancelAll(context) else TargetsWorker.schedulePeriodic(context)
+        UpdateChecker.schedule(context)
         catchUpIfNeeded(context, trigger = "catch-up")
     }
 

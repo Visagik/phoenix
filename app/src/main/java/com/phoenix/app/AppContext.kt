@@ -32,14 +32,25 @@ object AppContext {
             }
     }
 
+    /** Пакет с признаком системного (предустановленный, в том числе обновлённый из магазина — «Безопасность» и «Заметки» MIUI обновляются). Узнать не удалось — считаем обычным. */
+    private fun isSystemApp(context: Context, pkg: String): Boolean = try {
+        (context.packageManager.getApplicationInfo(pkg, 0).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+    } catch (_: Throwable) {
+        false
+    }
+
     fun now(context: Context, targets: List<Target>): Now? {
         val recent = if (ForegroundWatcher.hasAccess(context)) try { ForegroundWatcher.recent(context) } catch (_: Throwable) { emptyList() } else emptyList()
+        // системные пакеты (не цели, не браузеры и не известные приложения) приложением пользователя не считаются: берём следующий из недавних
+        val counted = recent.filter { p ->
+            UserApp.counts(p, isSystemApp(context, p), targets.any { it.kind == TargetKind.APP && it.value == p }, BrowserBars.isBrowser(p), KnownApps.checkUrlFor(p) != null)
+        }
         val seen = CurrentSite.fresh(System.currentTimeMillis())
-        val pkg = recent.firstOrNull() ?: seen?.pkg
+        val pkg = counted.firstOrNull() ?: seen?.pkg
         if (pkg == null) return null
         val site = if (BrowserBars.isBrowser(pkg) && seen != null && seen.pkg == pkg) seen.host else null
         val target = if (site != null) SiteMatch.targetFor(site, targets) else targets.firstOrNull { it.kind == TargetKind.APP && it.value == pkg }
-        val others = recent.drop(1).mapNotNull { p -> targets.firstOrNull { it.kind == TargetKind.APP && it.value == p } }.filter { it.id != target?.id }
+        val others = counted.drop(1).mapNotNull { p -> targets.firstOrNull { it.kind == TargetKind.APP && it.value == p } }.filter { it.id != target?.id }
         return Now(pkg, site, target, others)
     }
 }

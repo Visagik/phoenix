@@ -62,6 +62,7 @@ CarryOverTest.kt
 SourceTagTest.kt
 Release4Pack4Test.kt
 UpdateCheckTest.kt
+UpdateChannelTest.kt
 RelTimeTest.kt
 ShortUrlTest.kt
 BackgroundHealthTest.kt
@@ -166,3 +167,10 @@ ProbeStatsTest.kt
 SearchThreadsTest.kt
 CoreHandlerPickTest.kt
 UpdateApkChoiceTest.kt
+FailoverRetryTest.kt
+SmartKnownTest.kt
+UserAppTest.kt
+SwitchWatchdogTest.kt
+VpnStateTest.kt
+Step26VetoTierTest.kt
+Step27LogTest.kt

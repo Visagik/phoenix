@@ -71,6 +71,13 @@ class ServerSearch(
     @Volatile var suspectedOffline = false
         private set
 
+    /** Факты сработавшего правила «нет интернета»: порог, число неудач подряд, разных адресов (для журнала). */
+    @Volatile var offlineFailN = 0
+        private set
+    @Volatile var offlineHosts = 0
+        private set
+    val offlineLimitUsed: Int get() = offlineSuspect
+
     /** Когда не открылся первый TCP в этом поиске (0 — не было): отсюда считается начало потери интернета. */
     @Volatile var firstFailAt = 0L
         private set
@@ -188,6 +195,7 @@ class ServerSearch(
                             if (firstFailAt == 0L) firstFailAt = System.currentTimeMillis()
                             val failN = tcpFail.incrementAndGet() // считаем всегда: раньше после первого открытого порта провалы не учитывались («не открылись 0» при ~1500 отброшенных, журнал 20.11)
                             if (tcpOk.get() == 0 && failN >= offlineSuspect && failedHosts.size >= minOf(OFFLINE_MIN_HOSTS, offlineSuspect)) {
+                                offlineFailN = failN; offlineHosts = failedHosts.size
                                 suspectedOffline = true
                                 stop.set(true)
                                 done.complete(Unit)

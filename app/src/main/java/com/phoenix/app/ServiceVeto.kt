@@ -30,36 +30,85 @@ class ServiceVeto private constructor(private val file: File) {
 
     private class Entry(val key: String, val host: String, val until: Long)
 
-    @Synchronized
-    private fun load(now: Long): List<Entry> {
-        if (!file.exists()) return emptyList()
-        return try {
-            file.readLines().mapNotNull { l ->
-                val p = l.split('\t')
-                val until = p.getOrNull(2)?.toLongOrNull()
-                if (p.size >= 3 && until != null && until > now) Entry(p[0], p[1], until) else null
-            }
-        } catch (_: Exception) {
+    // Записи держим в памяти и читаем файл заново, только если он изменился (длина или время правки) или мы сами его записали.
+    // Раньше каждый вызов active() читал и разбирал файл целиком: appAwareOrder зовёт её по нескольку раз на каждый из 8–11 тысяч серверов
+    // (журнал 24h_15, 04.12: «порядок под приложение» 21 с и «открыто Claude» 19 с; 03.12 14:13 после записи в veto подготовка 212 с).
+    private var all: List<Entry> = emptyList()
+    private var byKey: Map<String, List<Entry>> = emptyMap()
+    private var loaded = false
+    private var stampMod = 0L
+    private var stampLen = -1L
+
+    /** Сколько раз файл читался (для теста: N вызовов подряд — одно чтение). */
+    @Volatile internal var reads = 0
+
+    private fun index(list: List<Entry>) {
+        all = list
+        byKey = list.groupBy { it.key }
+    }
+
+    /** Файл не менялся с прошлого чтения — записи в памяти актуальны. */
+    private fun unchanged(): Boolean {
+        if (!loaded) return false
+        return if (file.exists()) file.lastModified() == stampMod && file.length() == stampLen else stampLen == -1L
+    }
+
+    private fun refresh() {
+        if (unchanged()) return
+        val list = if (!file.exists()) {
+            stampMod = 0L; stampLen = -1L
             emptyList()
+        } else {
+            val mod = file.lastModified()
+            val len = file.length()
+            val rows = try {
+                reads++
+                file.readLines().mapNotNull { l ->
+                    val p = l.split('\t')
+                    val until = p.getOrNull(2)?.toLongOrNull()
+                    if (p.size >= 3 && until != null) Entry(p[0], p[1], until) else null
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+            stampMod = mod; stampLen = len
+            rows
         }
+        index(list)
+        loaded = true
+    }
+
+    /** Записи, срок которых ещё не вышел (срок проверяется при запросе, не при чтении). */
+    @Synchronized
+    private fun live(now: Long): List<Entry> {
+        refresh()
+        return all.filter { it.until > now }
     }
 
     @Synchronized
     fun add(link: String, urlOrHost: String, now: Long = System.currentTimeMillis()) {
         val host = if (urlOrHost.contains("://")) hostOf(urlOrHost) else urlOrHost.lowercase()
         val key = CheckStore.keyOf(link)
-        val keep = load(now).filter { !(it.key == key && sameSite(it.host, host)) }
-        val all = keep + Entry(key, host, now + TTL_MS)
+        val keep = live(now).filter { !(it.key == key && sameSite(it.host, host)) }
+        val next = keep + Entry(key, host, now + TTL_MS)
         try {
             file.parentFile?.mkdirs()
-            file.writeTextAtomic(all.joinToString("") { "${it.key}\t${it.host}\t${it.until}\n" })
+            file.writeTextAtomic(next.joinToString("") { "${it.key}\t${it.host}\t${it.until}\n" })
+            // запомнить то, что записали, вместе с отпечатком нового файла: следующее чтение файла не понадобится
+            index(next)
+            stampMod = file.lastModified(); stampLen = file.length()
+            loaded = true
         } catch (_: Exception) {
+            loaded = false
         }
     }
 
+    @Synchronized
     fun active(link: String, urlOrHost: String, now: Long = System.currentTimeMillis()): Boolean {
         val host = if (urlOrHost.contains("://")) hostOf(urlOrHost) else urlOrHost.lowercase()
         val key = CheckStore.keyOf(link)
-        return load(now).any { it.key == key && sameSite(it.host, host) }
+        refresh()
+        val list = byKey[key] ?: return false
+        return list.any { it.until > now && sameSite(it.host, host) }
     }
 }

@@ -1,153 +1,23 @@
 package com.phoenix.app
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
 import android.content.BroadcastReceiver
-import android.content.IntentFilter
 import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.net.VpnService
-import android.os.PowerManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.net.InetSocketAddress
-import java.net.ServerSocket
-import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-
-enum class VpnPhase { IDLE, CONNECTING, CONNECTED, ERROR }
-
-/** Это сообщение «нет связи…»? Тексты переводятся, поэтому сравниваем и с переводом, и с русским началом. */
-fun isNoLinkNote(note: String): Boolean =
-    note.startsWith("нет связи") || listOf(
-        "нет связи через этот сервер",
-        "нет связи: у телефона нет сети",
-        "нет связи: у сети нет интернета",
-        "нет связи, запасных конфигов нет",
-        "нет связи — повторю позже",
-    ).any { note == tr(it) }
-
-data class VpnStatus(
-    val phase: VpnPhase = VpnPhase.IDLE,
-    val title: String = "",
-    val error: String = "",
-    /** Пояснение к состоянию: «ищу запасной сервер», «переключился на сервер Telegram» и т. п. */
-    val note: String = "",
-    /** Ссылка конфига, через который работает VPN (нужна экрану, чтобы считать запасные). */
-    val link: String = "",
-    /** Уточнение состояния (поиск сервера, нет сети, нет связи через сервер): см. [VpnSub]. */
-    val sub: VpnSub = VpnSub.NONE,
-)
-
-/** Состояние VPN для интерфейса. Меняется из сервиса. */
-object VpnState {
-    internal val _status = MutableStateFlow(VpnStatus())
-    val status: StateFlow<VpnStatus> = _status.asStateFlow()
-
-    /** Текущий сервер закреплён вручную (автоперебор его не трогает) — для кнопки «Открепить». */
-    val pinned = MutableStateFlow(false)
-
-    fun set(status: VpnStatus) {
-        _status.value = status
-    }
-}
-
-/** Выбранный для подключения конфиг; [foreign] — из какого другого режима он взят (у текущего своих конфигов нет). */
-data class Pick(val link: String, val title: String, val foreign: Mode? = null)
-
-/** Выбор конфига «по умолчанию» для кнопки в шторке и быстрых подключений: всегда из данных текущего режима. */
-object QuickConnect {
-    fun pickEx(context: Context): Pick? {
-        val storage = Storage(context)
-        pickIn(context, storage)?.let { return it }
-        // у режима нет своих конфигов (например, у чёрных списков не заданы источники): берём из другого и говорим об этом
-        for (m in Mode.entries) {
-            if (m == storage.mode) continue
-            pickIn(context, Storage(context, m))?.let { return it.copy(foreign = m) }
-        }
-        return null
-    }
-
-    /**
-     * Несколько серверов для быстрого подключения по порядку: приоритетные ссылки, прошлый сервер режима, лучшие по рейтингу.
-     * Если у режима своих конфигов нет — из другого режима (с пометкой).
-     */
-    fun picksFor(context: Context, limit: Int = 4): List<Pick> {
-        val storage = Storage(context)
-        val own = picksIn(context, storage, limit)
-        if (own.isNotEmpty()) return own
-        for (m in Mode.entries) {
-            if (m == storage.mode) continue
-            val other = picksIn(context, Storage(context, m), limit)
-            if (other.isNotEmpty()) return other.map { it.copy(foreign = m) }
-        }
-        return emptyList()
-    }
-
-    internal fun picksIn(context: Context, storage: Storage, limit: Int): List<Pick> {
-        val rows = ConfigRepository.load(storage)
-        if (rows.isEmpty()) return emptyList()
-        val checks = CheckStore(storage.checksFile).load()
-        val ranked = Ranking.rank(
-            Ranking.candidates(rows, checks, history = storage.historyView(context), mode = storage.mode, priority = storage.priorityView(), svcIds = storage.selectedServiceIds())
-        ).filter { XrayConfig.supports(it.link) }
-        val last = pickIn(context, storage)?.link
-        val names = rows.associate { it.raw to it.displayName }
-        val good = try { LastGoodStore.of(java.io.File(storage.base, "lastgood.tsv")).get(NetInfo.label(context), storage.mode.name, System.currentTimeMillis()) } catch (_: Throwable) { null }
-        return QuickOrder.order(ranked, last, limit, good).map { Pick(it, names[it] ?: "Phoenix") }
-    }
-
-    /** @return пара (ссылка, название) либо null, если подключаться не к чему */
-    fun pick(context: Context): Pair<String, String>? = pickEx(context)?.let { it.link to it.title }
-
-    internal fun pickIn(context: Context, storage: Storage): Pick? {
-        val rows = ConfigRepository.load(storage)
-        // последний конфиг этого режима; если сервер в списке с тех пор сменил адрес — берём свежую ссылку с тем же именем
-        var last = storage.lastConnection()
-        if (last == null && storage.mode == Mode.WHITELIST) {
-            val old = AppSettings(context)
-            if (old.lastLink.isNotBlank()) last = old.lastLink to old.lastTitle // перенос из версий до 3.6
-        }
-        if (last != null && XrayConfig.supports(last.first)) {
-            if (rows.isEmpty()) return Pick(last.first, last.second.ifBlank { "Phoenix" })
-            val id = ConfigIdentity.key(last.first)
-            val fresh = rows.firstOrNull { it.raw == last.first } ?: rows.firstOrNull { ConfigIdentity.key(it.raw) == id }
-            if (fresh != null && XrayConfig.supports(fresh.raw)) return Pick(fresh.raw, fresh.displayName)
-        }
-        if (rows.isEmpty()) return null
-        val checks = CheckStore(storage.checksFile).load()
-        val best = Ranking.rank(Ranking.candidates(rows, checks, history = storage.historyView(context), mode = storage.mode, priority = storage.priorityView(), svcIds = storage.selectedServiceIds()))
-            .firstOrNull { XrayConfig.supports(it.link) } ?: return null
-        return Pick(best.link, rows.firstOrNull { it.raw == best.link }?.displayName ?: "Phoenix")
-    }
-}
 
 class PhoenixVpnService : VpnService() {
     // необработанная ошибка в фоновой задаче службы не должна ронять всё приложение: пишем в журнал и продолжаем
@@ -188,6 +58,12 @@ class PhoenixVpnService : VpnService() {
     /** Эпизод потери связи: начало не сбрасывается защитами «сейчас не виню сервер» (см. OutageEpisode). */
     internal val outage = OutageEpisode()
     @Volatile internal var lastPrewarmSlot = -1
+    /** Счётчики сеанса для строки SESSION при отключении (в памяти). */
+    internal val session = SessionStats()
+    /** Вердикт последнего поиска серверов «нет интернета / закрыты зарубежные адреса» (для решения, нужна ли полная перепроверка). */
+    @Volatile internal var lastSearchVerdict = OfflineVerdict.Kind.NOT_SUSPECTED
+    /** Накопленный ночной сон телефона (норма): хвост к строке PAUSE и итог дня. */
+    internal val pauseTallyHolder = PauseVerdict.SleepTally()
     @Volatile internal var startPending = false
     internal var pendingLink = ""
     internal var lastStartAt = 0L
@@ -240,7 +116,7 @@ class PhoenixVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> scope.launch { disconnect() }
+            ACTION_STOP -> { val from = intent.getStringExtra(EXTRA_FROM); scope.launch { disconnect(from) } }
             ACTION_SWITCH -> {
                 if (!wantRunning || tun == null) storage.log("SWITCH: VPN не запущен — менять нечего")
                 else if (switching) storage.log("SWITCH: смена уже идёт — повторное нажатие проигнорировано")
@@ -351,6 +227,7 @@ class PhoenixVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
                 lastStartAt = now
+                disconnectDone = false // «Подключить → Отключить → Подключить → Отключить» до начала connect(): иначе второе «Отключить» осталось бы без действия
                 // выставляем сразу, а не только внутри connect() при успехе: раньше между этой командой и её завершением
                 // (десятки — сотни мс до начала корутины, иногда секунды на сам connect) settings.vpnWanted оставался
                 // старым значением, и итоговый START_STICKY/START_NOT_STICKY в конце функции зависел от гонки — случись
@@ -406,42 +283,10 @@ class PhoenixVpnService : VpnService() {
     /** DNS, с которым создан текущий туннель: если в настройках стал другой, туннель пересоздаётся. */
     @Volatile internal var appliedDns: String = ""
 
-    /**
-     * Правила приложений для туннеля: (true, разрешённые) в режиме «только выбранные», иначе (false, обход).
-     * Если выбранных установленных приложений нет, режим не применяется: пустой список разрешённых Android понял бы как «все».
-     */
-    internal fun appRules(installed: Collection<String>): Pair<Boolean, Set<String>> {
-        if (settings.appsMode == AppsMode.ONLY_SELECTED) {
-            val targetPkgs = try {
-                TargetStore(storage.targetsFile).load().filter { it.kind == TargetKind.APP }.map { it.value }.toSet()
-            } catch (_: Throwable) { emptySet() }
-            val allowed = AppsMode.allowed(AppsMode.decode(settings.onlyApps), targetPkgs, installed, packageName)
-            if (allowed.isNotEmpty()) return true to allowed
-            storage.log("VPN: режим «только выбранные» без установленных приложений — работаю в режиме «все, кроме списка»")
-        }
-        return false to BypassStore(storage.base, storage.mode, NetInfo.label(this)).effective(installed)
-    }
-
-    internal suspend fun applyBypassNow() {
-        val want = appRules(installedPackagesForBypass()).let { (only, set) -> if (only) set.map { "+$it" }.toSet() else set }
-        val dnsNow = DnsProvider.fromId(settings.dnsProvider).name
-        if (want == appliedBypass && dnsNow == appliedDns) {
-            storage.log("BYPASS: список обхода не изменился (${want.size}) — туннель не трогаю")
-            return
-        }
-        if (dnsNow != appliedDns) storage.log("DNS: сменился на ${DnsProvider.fromId(dnsNow).title} — пересоздаю туннель, сервер прежний [$mainTitle]")
-        val added = (want - appliedBypass).size
-        val removed = (appliedBypass - want).size
-        storage.log("BYPASS: список обхода изменился (добавлено $added, убрано $removed) — пересоздаю туннель с новым списком, сервер прежний [$mainTitle]")
-        val link = mainLink
-        val title = mainTitle
-        if (!wantRunning || link.isBlank()) return
-        connect(link, title)
-    }
-
     internal suspend fun connect(link: String, title: String, foreign: Mode? = null) = opLock.withLock {
         startPending = false
         wantRunning = true
+        disconnectDone = false
         failures = 0
         outage.end()
         hevCrashed = false
@@ -470,6 +315,7 @@ class PhoenixVpnService : VpnService() {
             statLast = System.currentTimeMillis()
             stat(UsageStats.SESSIONS)
             recordHist(link, true)
+            try { session.begin(android.os.SystemClock.elapsedRealtime(), android.os.Process.getElapsedCpuTime(), android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()), android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid()), PowerInfo.percent(this)) } catch (_: Throwable) { }
             storage.log("VPN: подключено [$title] (режим ${connectedMode.title})")
             settings.vpnWanted = true
             logEnvironment()
@@ -501,20 +347,6 @@ class PhoenixVpnService : VpnService() {
         }
     }
 
-    /** Одна строка с условиями, в которых работает туннель: без неё по журналу не понять, почему на разных телефонах по-разному. */
-    internal fun logEnvironment() {
-        try {
-            val version = packageManager.getPackageInfo(packageName, 0).versionName
-            val fw = try { Background.firmware().text() } catch (_: Throwable) { "прошивка неизвестна" }
-            storage.log(
-                "ENV: Phoenix $version · $fw · сеть ${NetInfo.label(this)} · автопереподключение ${if (settings.autoReconnect) "вкл" else "выкл"}, " +
-                    "смена при низкой скорости ${if (settings.slowSwitch) "вкл (порог ${"%.1f".format(java.util.Locale.US, settings.slowMinMbps)} Мбит/с)" else "выкл"}, " +
-                    "политика целей «${settings.globalPolicy.title}», автоопределение режима ${if (settings.autoMode) "вкл" else "выкл"}"
-            )
-        } catch (_: Throwable) {
-        }
-    }
-
     internal fun fail(message: String, title: String) {
         startPending = false
         settings.vpnWanted = false
@@ -531,34 +363,8 @@ class PhoenixVpnService : VpnService() {
         showForeground(mainTitle.ifBlank { "Phoenix" }, shown.ifBlank { tr("Подключено") })
     }
 
-    internal fun uidOf(pkg: String): String? = try {
-        // getPackageUid — с API 24; раньше тот же uid даёт getApplicationInfo
-        (if (Build.VERSION.SDK_INT >= 24) packageManager.getPackageUid(pkg, 0) else packageManager.getApplicationInfo(pkg, 0).uid).toString()
-    } catch (_: Exception) {
-        null
-    }
-
-    internal fun freePort(): Int = try {
-        ServerSocket(0).use { it.localPort }
-    } catch (_: Exception) {
-        0
-    }
-
     /** Узнаёт ли ядро приложение по соединению (проверяется при первом запуске ядра с маршрутами по приложениям). */
     @Volatile internal var finderOk = true
-
-    internal fun currentRoutes(link: String): List<AppRoute> {
-        TargetSyncIO.merge(this) // список целей общий для режимов (после смены режима не терять цели)
-        // цели «мимо VPN», которым напрямую в нынешней сети не открывается, идут общим путём (см. DirectLearn.blockedTargets)
-        val directBlocked = try {
-            val net = NetInfo.label(this)
-            if (net.isEmpty()) emptySet() else DirectLearn.blockedTargets(DirectLearn.load(BypassStore(storage.base, storage.mode, net).learnFile), net)
-        } catch (_: Throwable) { emptySet() }
-        return PlanBuilder.routes(
-            link, TargetStore(storage.targetsFile).load(), settings.globalPolicy,
-            finderOk = finderOk, usageOk = ForegroundWatcher.hasAccess(this), uidOf = ::uidOf, directBlocked = directBlocked,
-        )
-    }
 
     /** Запускает ядро с [link] как основным; интерфейс TUN остаётся тем же (как делает v2rayNG при перезагрузке). */
     internal fun startCore(link: String, forceBuiltin: Boolean = false) {
@@ -612,7 +418,8 @@ class PhoenixVpnService : VpnService() {
                 routes.joinToString("") { " [${it.tag}: приложений ${it.uids.size}, сайтов ${it.domains.size}]" }
         )
         val c = XrayCore.Controller()
-        storage.log("CORE: обработчик — ${c.handlerKind}")
+        session.onCoreStart()
+        storage.log("CORE: обработчик ядра — ${if (c.handlerKind == "класс") "обычный класс" else "через Proxy (запасной: настоящего класса нет в сборке)"}")
         if (routes.any { it.uids.isNotEmpty() }) {
             val ok = c.registerProcessFinder(::findUid)
             if (!ok && finderOk) {
@@ -664,350 +471,11 @@ class PhoenixVpnService : VpnService() {
     /** Меняется при каждом перезапуске ядра: результат проверки связи, начатой при другом значении, устарел. */
     @Volatile internal var coreGen = 0
 
-    internal fun findUid(protocol: String, srcIp: String, srcPort: Long, dstIp: String, dstPort: Long): Long {
-        val cm = getSystemService(ConnectivityManager::class.java)
-        val proto = if (protocol.equals("udp", true)) 17 else 6
-        if (Build.VERSION.SDK_INT < 29) return -1L // getConnectionOwnerUid есть с Android 10: приложение неизвестно
-        return try {
-            cm.getConnectionOwnerUid(proto, InetSocketAddress(srcIp, srcPort.toInt()), InetSocketAddress(dstIp, dstPort.toInt())).toLong()
-        } catch (_: Throwable) {
-            -1L
-        }
-    }
-
-    internal fun installedPackagesForBypass(): List<String> = try {
-        packageManager.getInstalledApplications(0).map { it.packageName }
-    } catch (_: Throwable) {
-        emptyList()
-    }
-
-    internal fun buildInterface(): ParcelFileDescriptor {
-        // непроверенный вовремя DNS не оставляем: если проба просрочена (приложение закрыли, пока шёл отсчёт), возвращаем прежний
-        if (settings.settleDnsTrial(System.currentTimeMillis())) storage.log("DNS: проба не подтверждена — возвращён ${DnsProvider.fromId(settings.dnsProvider).title}")
-        val dns = DnsProvider.fromId(settings.dnsProvider)
-        appliedDns = dns.name
-        val builder = Builder()
-            .setSession("Phoenix")
-            .setMtu(MTU)
-            .addAddress(TUN_ADDRESS, 30)
-            .addRoute("0.0.0.0", 0)
-        dns.tun.forEach { builder.addDnsServer(it) }
-        if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
-
-        // IPv6: если его не заводить в туннель, трафик по IPv6 пойдёт мимо VPN (утечка).
-        if (settings.ipv6Mode != Ipv6Mode.OFF) {
-            builder.addAddress(TUN_ADDRESS_V6, 126).addRoute("::", 0)
-        }
-
-        val installed = try {
-            packageManager.getInstalledApplications(0).map { it.packageName }
-        } catch (_: Throwable) {
-            emptyList()
-        }
-        val (onlySelected, appSet) = appRules(installed)
-        if (onlySelected) {
-            // «только выбранные»: через туннель идут перечисленные приложения; Phoenix в список не входит, поэтому остаётся мимо туннеля
-            appliedBypass = appSet.map { "+$it" }.toSet()
-            var added = 0
-            for (pkg in appSet) {
-                try {
-                    builder.addAllowedApplication(pkg)
-                    added++
-                } catch (_: PackageManager.NameNotFoundException) {
-                }
-            }
-            // ни одно не добавилось: Phoenix остался бы внутри собственного туннеля, поэтому выводим его из туннеля явно
-            if (added == 0) try { builder.addDisallowedApplication(packageName) } catch (_: PackageManager.NameNotFoundException) { }
-            storage.log("VPN: через туннель только выбранные приложения ($added)")
-        } else {
-            // Само приложение всегда мимо VPN: иначе соединения ядра к серверу пошли бы в собственный туннель.
-            try {
-                builder.addDisallowedApplication(packageName)
-            } catch (_: PackageManager.NameNotFoundException) {
-            }
-            val store = BypassStore(storage.base, storage.mode, NetInfo.label(this))
-            val bypass = store.effective(installed)
-            appliedBypass = bypass
-            val found = store.discovered(installed)
-            if (found.isNotEmpty()) storage.log("BYPASS: найдено российских приложений вне набора: ${found.size} (${found.take(8).joinToString()}${if (found.size > 8) "…" else ""}) — добавлены в обход")
-            var skipped = 0
-            for (pkg in bypass) {
-                try {
-                    builder.addDisallowedApplication(pkg)
-                } catch (_: PackageManager.NameNotFoundException) {
-                    skipped++ // приложения нет на телефоне — это нормально
-                }
-            }
-            storage.log("VPN: в обход ${bypass.size - skipped} приложений (не установлено: $skipped)")
-            // по Steam и подобным: видно, в обходе ли они и какие из них установлены (если пакет не виден системе — его в списке нет)
-            val openKeys = OpenServices.PACKAGES.filter { it in installed || it in bypass }
-            storage.log("BYPASS: из зарубежных открытых сервисов установлено ${openKeys.size}: " + openKeys.joinToString { p -> p.substringAfterLast('.') + (if (p in bypass) " ✓обход" else " ✗не в обходе") })
-        }
-
-        return builder.establish() ?: throw IllegalStateException("Система не выдала VPN-интерфейс (нет разрешения на VPN?)")
-    }
-
-    // ---- наблюдение за туннелем ----
-
-    internal fun startMonitors() {
-        stopMonitors()
-        lastNetLabel = NetInfo.place(this)
-        val jobs = ArrayList<Job>()
-
-        // 1) Проверка живости туннеля.
-        jobs += scope.launch {
-            var calm = 0
-            while (true) {
-                // необработанное исключение внутри тела цикла убивает именно эту корутину насовсем (SupervisorJob
-                // только логирует и не перезапускает её) — тогда проверка связи не работает до переподключения,
-                // хотя журнал пишет «и продолжаем». Ловим здесь, чтобы один сбой не останавливал цикл навсегда.
-                try {
-                    val pm = getSystemService(PowerManager::class.java)
-                    val screenOn = pm == null || pm.isInteractive
-                    delay(HealthPace.nextDelay(screenOn, if (outage.active) maxOf(failures, 1) else failures, calm, hot = PowerInfo.hot(this@PhoenixVpnService), lowBattery = PowerInfo.lowBattery(this@PhoenixVpnService), mobile = NetInfo.kind(this@PhoenixVpnService) == NetInfo.Kind.MOBILE))
-                    if (storage.mode != connectedMode) PlanBus.notifyChanged() // режим сменили: перенесём подключение
-                    if (screenOn) try { ActivityStore.get(this@PhoenixVpnService).recordActive() } catch (_: Throwable) {}
-                    if (screenOn) withContext(Dispatchers.IO) { recordAppUse() }
-                    prepareApps()
-                    if (!screenOn && failures == 0 && !outage.active) {
-                        // экран выключен — не будим сеть зря; но перед обычным пиком активности проверим туннель заранее (раз в слот)
-                        val act = ActivityStore.get(this@PhoenixVpnService)
-                        val slot = act.slotNow()
-                        if (settings.quietAuto && slot != lastPrewarmSlot && act.peakSoon()) {
-                            lastPrewarmSlot = slot
-                            storage.log("ACT: скоро обычная активность — проверяю туннель заранее")
-                            checkHealthOnce(force = true)
-                        }
-                        continue
-                    }
-                    checkHealthOnce()
-                    calm = if (failures == 0 && !outage.active && disturbedAt < System.currentTimeMillis() - 60_000L) calm + 1 else 0
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    storage.log("ERROR: монитор связи: ${e.javaClass.simpleName}: ${e.message}")
-                    delay(30_000L)
-                }
-            }
-        }
-
-        // 1б) Цвет уведомления следует за состоянием: зелёный, жёлтый (ищем сервер), красный (нет связи)
-        jobs += scope.launch {
-            VpnState.status.collect { st ->
-                if (!wantRunning || st.phase == VpnPhase.IDLE || st.phase == VpnPhase.ERROR) return@collect
-                val tone = NotifyTone.of(st.phase == VpnPhase.CONNECTED, st.phase == VpnPhase.CONNECTING, st.note, st.sub)
-                val text = st.note.ifBlank { lastNotifText }
-                if (lastNotifTitle.isNotEmpty() && NotifyTone.needsRefresh(tone, lastTone, text, lastNotifText)) {
-                    showForeground(lastNotifTitle, text, tone)
-                    delay(300) // частые смены заметки склеиваются: система не любит сотни обновлений в секунду
-                }
-            }
-        }
-
-        // 2) Изменился список целей или их серверы — пересобрать маршруты.
-        jobs += scope.launch {
-            PlanBus.changes.collect {
-                switchTargetsCache = null // список целей мог измениться — старое «есть ли цели с вариантом Б» не годится
-                delay(2_000)
-                applyModeIfChanged()
-                applyPlanIfChanged()
-            }
-        }
-
-        // 3) Вариант Б: приложение вышло на передний план.
-        jobs += scope.launch {
-            while (true) {
-                try {
-                    // опрос «какое приложение открыто» нужен только если есть цели с вариантом Б — иначе не тратим батарею;
-                    // кэш вместо чтения targets.tsv на каждом круге (сбрасывается через PlanBus при изменении целей)
-                    val hasTargets = switchTargetsCache ?: hasSwitchTargets().also { switchTargetsCache = it }
-                    delay(if (hasTargets) FOREGROUND_PERIOD_MS else IDLE_PERIOD_MS)
-                    watchForeground()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    storage.log("ERROR: опрос переднего плана: ${e.javaClass.simpleName}: ${e.message}")
-                }
-            }
-        }
-
-        // 5) Тип блокировок меняется (дом ↔ дорога, оператор включил белые списки): проверяем раз в 5 минут, пока экраном пользуются.
-        jobs += scope.launch {
-            var first = true
-            while (true) {
-                try {
-                    // сразу после подключения тип блокировок в этой сети ещё не известен (журнал 22.11: первое определение
-                    // через 62 с, всё это время режим «по умолчанию» — белый в чёрной сети): определяем сразу, а не через минуту
-                    if (first) {
-                        first = false
-                        if (settings.autoMode && ModeGate.needsDetect(true, ModeGate.knownNet, NetInfo.place(this@PhoenixVpnService), false)) {
-                            detectMode(force = true, decisive = true)
-                            continue
-                        }
-                    }
-                    delay(60_000L)
-                    val pm = getSystemService(PowerManager::class.java)
-                    if (pm != null && !pm.isInteractive) continue
-                    if (System.currentTimeMillis() - lastDetectAt >= DETECT_PERIOD_MS) detectMode()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    storage.log("ERROR: определение режима: ${e.javaClass.simpleName}: ${e.message}")
-                }
-            }
-        }
-
-        // 6) Сразу после подключения проверяем связь через 4 секунды, а не через 25: нерабочий сервер видно быстро.
-        jobs += scope.launch {
-            delay(4_000)
-            checkHealthOnce(force = true)
-        }
-
-        // 7) IPv6 в туннеле, а сервер его не пропускает: часть приложений зависает (Telegram ходит по IPv4 и работает, остальные нет).
-        jobs += scope.launch {
-            delay(12_000)
-            if (!wantRunning || settings.ipv6Mode != Ipv6Mode.TUNNEL || ipv6Auto != null) return@launch
-            val verdict = withContext(Dispatchers.IO) { ipv6Verdict() }
-            if (verdict == false) {
-                opLock.withLock {
-                    if (!wantRunning || ipv6Auto != null) return@withLock
-                    ipv6Auto = Ipv6Mode.BLOCK
-                    try {
-                        withContext(Dispatchers.IO) { reloadCore(mainLink) }
-                        storage.log("VPN: сервер не пропускает IPv6 — закрыл IPv6 в туннеле, приложения идут по IPv4 (до следующего подключения)")
-                    } catch (e: Throwable) {
-                        ipv6Auto = null
-                        storage.log("VPN: не удалось закрыть IPv6: ${e.message}")
-                    }
-                }
-            }
-        }
-
-        // 8) Вариант А: цель идёт через свой сервер, а сервер мог отвалиться. Раз в несколько минут проверяем его и, если не работает,
-        //    ставим следующий из запасных (без этого приложение оставалось бы без связи до ближайшей фоновой перепроверки).
-        jobs += scope.launch {
-            delay(ROUTE_WATCH_FIRST_MS)
-            while (true) {
-                try {
-                    watchRoutes()
-                    delay(ROUTE_WATCH_PERIOD_MS)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    storage.log("ERROR: проверка маршрутов целей: ${e.javaClass.simpleName}: ${e.message}")
-                    delay(ROUTE_WATCH_PERIOD_MS)
-                }
-            }
-        }
-
-        // 4) Скорость: если интернет «есть», но через сервер почти ничего не качается — сменить сервер.
-        jobs += scope.launch {
-            while (true) {
-                try {
-                    delay(SPEED_PERIOD_MS)
-                    watchSpeed()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    storage.log("ERROR: проверка скорости: ${e.javaClass.simpleName}: ${e.message}")
-                }
-            }
-        }
-
-        monitors = jobs
-        registerNetwork()
-        registerScreen()
-    }
-
-    internal fun stopMonitors() {
-        monitors.forEach { it.cancel() }
-        monitors = emptyList()
-        netCallback?.let {
-            try {
-                getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
-            } catch (_: Exception) {
-            }
-        }
-        netCallback = null
-        screenReceiver?.let {
-            try {
-                unregisterReceiver(it)
-            } catch (_: Exception) {
-            }
-        }
-        screenReceiver = null
-        idleReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
-        idleReceiver = null
-    }
-
-    internal fun registerNetwork() {
-        val cm = getSystemService(ConnectivityManager::class.java)
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .build()
-        val cb = object : ConnectivityManager.NetworkCallback() {
-            private var first = true
-            override fun onAvailable(network: Network) {
-                // первый вызов — обычно уже существующая сеть; но если служба стартовала без сети, это как раз её появление — тогда не пропускаем
-                if (first) { first = false; if (NetInfo.place(this@PhoenixVpnService) == lastNetLabel) return }
-                scope.launch {
-                    delay(1_000) // дать сети устояться
-                    onNetworkChanged()
-                }
-            }
-
-            // ушла Wi-Fi (или мобильная): телефон перешёл на оставшуюся сеть, onAvailable для неё не вызывается — иначе заметили бы только через 5 минут
-            // система предупреждает, что сеть скоро пропадёт: не считаем сбои маршрутов и не начинаем тяжёлое
-            override fun onLosing(network: Network, maxMsToLive: Int) {
-                disturbedAt = System.currentTimeMillis()
-                NetState.shake(disturbedAt)
-                storage.log("NET: система предупредила, что сеть пропадёт (через ~${maxMsToLive / 1000} с) — жду смены сети")
-            }
-
-            override fun onLost(network: Network) {
-                scope.launch {
-                    delay(1_500)
-                    onNetworkChanged()
-                }
-            }
-        }
-        cm.registerNetworkCallback(request, cb)
-        netCallback = cb
-    }
-
-    internal fun registerScreen() {
-        val r = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                try { ActivityStore.get(this@PhoenixVpnService).recordActive() } catch (_: Throwable) {}
-                scope.launch {
-                    delay(1_000)
-                    checkHealthOnce()
-                }
-            }
-        }
-        val filter = IntentFilter(Intent.ACTION_SCREEN_ON)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, filter, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(r, filter)
-        screenReceiver = r
-        // телефон вышел из глубокого сна: сокеты ядра могли зависнуть — проверяем туннель сразу, а не по таймеру
-        val idle = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                val pm = getSystemService(PowerManager::class.java)
-                if (pm != null && !pm.isDeviceIdleMode) scope.launch { delay(1_500); checkHealthOnce() }
-            }
-        }
-        val idleFilter = IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(idle, idleFilter, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(idle, idleFilter)
-        idleReceiver = idle
-    }
-
-    /** Сменилась сеть (Wi-Fi ↔ мобильная): проверить туннель и, если нужно, заново определить тип блокировок. */
     @Volatile internal var lastNetLabel = ""
 
     /** Когда в последний раз менялись сеть, режим или ядро: сразу после этого проверки целей дают ложные «не отвечает». */
     @Volatile internal var disturbedAt = 0L
 
-    /** Когда сеть менялась или система предупредила о её потере (см. [HealthGate]); перезапуск ядра сюда не входит. */
     /** Когда выбран текущий основной сервер. */
     @Volatile internal var mainChosenAt = 0L
 
@@ -1017,197 +485,16 @@ class PhoenixVpnService : VpnService() {
     /** Режим, взятый по подсказке сети до подтверждения определением (см. ModeHint). */
     internal val provisional = ProvisionalMode()
 
-    /**
-     * Смена сети: определение типа блокировок идёт долго, а серверы нужны сразу. Если в этой сети режим уже подтверждался,
-     * берём его сразу и ищем серверы в нём; определение подтвердит или поправит. Взятое по подсказке в прежней сети и не
-     * подтверждённое — возвращаем на место.
-     */
-    /** Проверка серверов шла в режиме, взятом по догадке, а она не подтвердилась: её итоги (карантин) не должны вредить серверам. */
-    internal fun annulProvisional(since: Long, why: String) {
-        val n = Quarantine.annulSince(since)
-        failures = 0
-        if (n > 0) storage.log("MODE: $why — итоги проверки серверов по подсказке аннулированы (снят карантин у $n)")
-    }
-
     @Volatile internal var hintDoubtAt = 0L
 
-    /** Лучшие серверы режима по подсказке не работают: довод против догадки, тип блокировок перепроверяем сразу, а не по расписанию. */
-    internal fun doubtHint(): Boolean {
-        if (!provisional.active || hintDoubtAt >= provisional.since) return false
-        hintDoubtAt = System.currentTimeMillis()
-        storage.log("MODE: серверы режима «${storage.mode.title}» по подсказке не работают — довод против догадки, перепроверяю тип блокировок сразу")
-        detectJob?.cancel()
-        detectJob = scope.launch { detectMode(force = true, decisive = true) }
-        return true
-    }
-
-    internal fun applyModeHint(label: String) {
-        if (!settings.autoMode) return
-        val provSince = provisional.since
-        provisional.revertOnNetChange(label)?.let { back ->
-            annulProvisional(provSince, "сеть сменилась")
-            if (storage.mode != back) {
-                Mode.write(applicationContext.filesDir, back)
-                storage.log("MODE: сеть сменилась, подсказка не подтвердилась — режим возвращён на «${back.title}»")
-                PlanBus.notifyChanged()
-            }
-        }
-        if (NetInfo.kind(this) == NetInfo.Kind.NONE) return
-        val cur = storage.mode
-        val hints = ModeHint.load(storage.modeHintFile)
-        if (ModeHint.usual(hints, label) != null) ModeGate.knownNet = label // сеть знакомая: режим известен по памяти
-        val guess = ModeHint.guess(hints, label, cur) ?: return
-        provisional.start(cur, label)
-        Mode.write(applicationContext.filesDir, guess)
-        storage.log("MODE: в сети $label раньше было «${guess.title}» — беру сразу, пока определение не подтвердит (не подтвердится — вернусь)")
-        PlanBus.notifyChanged()
-    }
-
-    internal suspend fun onNetworkChanged() {
-        val label = NetInfo.place(this) // для Wi-Fi с отпечатком: переход между двумя Wi-Fi тоже смена сети
-        val changed = label != lastNetLabel
-        if (changed) storage.log("NET: сеть сменилась: ${lastNetLabel.ifEmpty { "?" }} → $label")
-        if (changed) NetEpoch.bump() // факты о прежней сети («нет интернета», тип блокировок) больше не действуют
-        // перерыв прежней сети закрываем с причиной «сеть», а не переносим в новую: иначе он приплюсуется к простою уже другой сети (С1)
-        if (changed && (outageAt > 0L || outage.active)) { closeOutage(DowntimeStats.NET); outage.end() }
-        lastNetLabel = label
-        // адреса серверов, найденные в прежней сети, в новой могут быть другими
-        if (changed) ServerHosts.clear()
-        if (changed && NetInfo.kind(this) != NetInfo.Kind.NONE) {
-            // сеть появилась: если плановый сбор был пропущен из-за её отсутствия, запускаем сразу, а не ждём будильника
-            try { Scheduler.catchUpIfNeeded(applicationContext, "network") } catch (_: Throwable) {}
-        }
-        if (changed) {
-            disturbedAt = System.currentTimeMillis()
-            NetState.shake(disturbedAt)
-            routeFails.clear()
-            // ручной выбор режима был сделан в прежней сети; вернувшись в сеть с тем же названием, он не должен заглушать определение (в логе — 13 минут без связи)
-            if (settings.manualModeAt > 0L) { settings.manualModeAt = 0L; storage.log("MODE: сеть сменилась — ручной выбор режима больше не удерживается, определение снова решает само") }
-            applyModeHint(label)
-        }
-        // тип блокировок определяется сразу и параллельно с проверкой связи (раньше ждал её окончания — до 20 секунд),
-        // а прежние голоса относились к другой сети: при смене сети хватает одного уверенного определения
-        if (changed && NetInfo.kind(this) != NetInfo.Kind.NONE) {
-            // уход в «нет сети» — это не блуждание между сетями, определять по нему нечего, и в счётчик «меняется часто» не включаем
-            val nowF = System.currentTimeMillis()
-            flap.note(nowF)
-            val flapping = flap.flapping(nowF)
-            if (flapping) NetFlap.mark(nowF)
-            if (flapping) storage.log("NET: сеть меняется часто (${flap.count(nowF)} раз за ${FlapGuard.WINDOW_MS / 60_000} мин) — тип блокировок подтверждаю дольше, одного определения мало")
-            // смена сети следом за сменой (wifi → none → mobile — это уже две смены) не должна запускать два
-            // параллельных определения: отменяем прежнее и запускаем заново
-            detectJob?.cancel()
-            detectJob = scope.launch { detectMode(force = true, decisive = !flapping) }
-        }
-        // новая сеть — что в ней открывается без VPN, неизвестно: проверяем сразу (после устаканивания сети), а не при следующей перепроверке
-        if (changed) scope.launch {
-            delay(8_000)
-            try {
-                var changes = withContext(Dispatchers.IO) { DirectProbe.run(this@PhoenixVpnService, storage, onlyDue = true) }
-                // сразу после смены сети (журнал: белые списки, мобильная) проверка шла, пока сеть устаивалась, и ничего не открылось:
-                // повторяем через 20 секунд, а не ждём следующей перепроверки — иначе DeepSeek, Qwen и Steam часами шли напрямую
-                var retries = 0
-                while (changes == DirectProbe.NO_NETWORK && retries < 3 && wantRunning) {
-                    retries++
-                    delay(20_000)
-                    changes = withContext(Dispatchers.IO) { DirectProbe.run(this@PhoenixVpnService, storage, onlyDue = true) }
-                }
-                // в этой сети часть приложений теперь идёт через VPN (напрямую закрыты): серверы для них подбираем сейчас, а не при следующей перепроверке
-                if (changes > 0) { storage.log("TARGETS: список обхода в новой сети изменился — запускаю подбор серверов для целей через ${TARGETS_AFTER_REBUILD_SEC} с (после пересборки туннеля)"); TargetsWorker.enqueue(applicationContext, TARGETS_AFTER_REBUILD_SEC) }
-            } catch (e: Exception) { storage.log("BYPASS: ошибка проверки в новой сети: ${e.message}") }
-        }
-        // старые сокеты ядра остались на ушедшей сети и висят 10–15 секунд: если связи нет, пересоздаём их тем же сервером, не меняя сервер
-        val genBeforeCheck = coreGen // проверка идёт до 15 с и замок могут занять смена сервера или режима: после неё ядро уже не то (С2)
-        if (changed && homeLink == null && controller?.isRunning == true && !healthy()) {
-            val ok = opLock.withLock {
-                if (!wantRunning) false else if (!NetReload.needed(genBeforeCheck, coreGen, healthy = false)) {
-                    storage.log("NET: сервер уже сменили, пока проверял — сокеты не трогаю")
-                    false
-                } else try {
-                    withContext(Dispatchers.IO) { reloadCore(mainLink) }
-                    true
-                } catch (e: Throwable) {
-                    storage.log("NET: не удалось пересоздать сокеты ядра: ${e.message}")
-                    false
-                }
-            }
-            if (ok) { storage.log("NET: сеть сменилась, связи не было — пересоздал сокеты ядра тем же сервером [$mainTitle]"); delay(1_500) }
-        }
-        checkHealthOnce(force = true)
-        if (!changed) detectMode()
-    }
-
-    /**
-     * Определение типа блокировок по тому, что открывается напрямую. Режим меняется после двух одинаковых определений подряд;
-     * если первое показало другой тип, второе делается сразу (через 3 секунды), а не при следующем событии — иначе
-     * режим «застревал» на чужом и в чёрных списках показывались серверы белых, и наоборот.
-     */
-    internal suspend fun detectMode(force: Boolean = false, decisive: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (!settings.autoMode || (!force && now - lastDetectAt < DETECT_GAP_MS)) return
-        lastDetectAt = now
-        var outcome = withContext(Dispatchers.IO) { ModeDetector.run(this@PhoenixVpnService, if (decisive) 1 else ModeDecider.NEED_IN_ROW) }
-        if (decisive) {
-            // сеть ещё устаивается («нет сети», «не ясно»): повторяем через несколько секунд, а не ждём 5 минут
-            var retries = 0
-            while (ModeDecider.modeOf(outcome.type) == null && retries < 3 && wantRunning) {
-                retries++
-                delay(4_000)
-                outcome = withContext(Dispatchers.IO) { ModeDetector.run(this@PhoenixVpnService, 1) }
-            }
-        }
-        val target = ModeDecider.modeOf(outcome.type)
-        if (outcome.switchedTo == null && target != null && target != storage.mode) {
-            // «белые списки» из чёрных — самый дорогой ложный вывод (сбой Wi-Fi даёт «0 зарубежных»): подтверждаем дольше, настоящие белые списки не пропадают за минуту
-            delay(if (target == Mode.WHITELIST && !decisive) WHITELIST_CONFIRM_MS else 3_000)
-            outcome = withContext(Dispatchers.IO) { ModeDetector.run(this@PhoenixVpnService) }
-        }
-        // определение дало ясный тип: подсказка либо подтвердилась, либо поправлена самим определением — взятое по ней больше не «временное»
-        if (ModeDecider.modeOf(outcome.type) != null && provisional.active) {
-            val provSince = provisional.since
-            provisional.confirm()
-            if (outcome.switchedTo != null) annulProvisional(provSince, "блокировка оказалась другой")
-            storage.log("MODE: определение ${if (outcome.switchedTo != null) "поправило подсказку" else "подтвердило подсказку"} — режим «${storage.mode.title}»")
-        }
-        if (outcome.switchedTo != null) PlanBus.notifyChanged() // режим сменился — данные теперь из другой папки
-    }
-
-    /** Туннель после смены сервера: связь есть два раза подряд (один удачный ответ может быть случайным). */
-    internal suspend fun tunnelWorks(): Boolean {
-        delay(900)
-        if (!healthy()) return false
-        delay(800)
-        return healthy()
-    }
-
     @Volatile internal var statLast = 0L
-
-    /** Учитывает время работы VPN на текущем сервере (вызывать перед сменой названия сервера, при проверках и при отключении). */
-    internal fun statTick(now: Long = System.currentTimeMillis()) {
-        val last = statLast
-        if (last <= 0L) return
-        val delta = now - last
-        if (delta < 1000L) return
-        try { UsageStats.of(storage.statsFile).addConnected(mainTitle, delta / 1000L, java.time.LocalDate.now().toString(), now) } catch (_: Throwable) { }
-        statLast = last + delta / 1000L * 1000L
-    }
-
-    internal fun stat(key: String) {
-        try { UsageStats.of(storage.statsFile).add(key, 1, java.time.LocalDate.now().toString(), System.currentTimeMillis()) } catch (_: Throwable) { }
-    }
-
-    /** Расход на замер скорости кандидата по его настоящему объёму. */
-    internal fun energySpeedBytes(bytes: Long) {
-        try { EnergyMeter.of(java.io.File(filesDir, "energy.tsv")).addSpeed(bytes, java.time.LocalDate.now().toString(), System.currentTimeMillis()) } catch (_: Throwable) {}
-    }
-
-    internal fun energy(kind: String, count: Int = 1) {
-        try { EnergyMeter.of(java.io.File(filesDir, "energy.tsv")).add(kind, count, java.time.LocalDate.now().toString(), System.currentTimeMillis()) } catch (_: Throwable) {}
-    }
 
     internal val flight = SingleFlight()
 
     @Volatile internal var lastBusySkipLogAt = 0L
+
+    /** Этап идущей смены сервера (для сторожа в журнале; см. startSwitchWatchdog). */
+    @Volatile internal var switchStage = ""
 
     /** Серверы, подходящие открытому приложению/сайту (для проверки запасного): null — контекста нет, ограничений нет. */
     @Volatile internal var appFit: Set<String>? = null
@@ -1215,7 +502,6 @@ class PhoenixVpnService : VpnService() {
     /** Контекст, под который сейчас идёт смена сервера по DIAG (не меняется, если пользователь успел открыть другое приложение). */
     @Volatile internal var diagCtx: AppContext.Now? = null
 
-    /** Опыт приложения: конфиг [link] в текущей сети сработал или нет (и с какой скоростью). Ничего не проверяет сам. */
     internal val flap = FlapGuard()
 
     @Volatile internal var diagAt = 0L
@@ -1225,44 +511,6 @@ class PhoenixVpnService : VpnService() {
 
     /** Когда началась потеря связи из-за смены режима/сервера (0 — перерыва нет); для строки DOWNTIME в журнале. */
     @Volatile internal var outageAt = 0L
-
-    internal fun openOutage() {
-        val now = System.currentTimeMillis()
-        // прежний перерыв так и не закрылся (сервер не нашёлся или сети не было): считаем заново, иначе он приплюсуется к следующему (журнал 07.11: «перерыв 2331 с»)
-        if (outageAt == 0L || now - outageAt > DowntimeStats.MAX_SEC * 1000L) outageAt = OutageStart.pick(now, outage.since, lastConnectedAt) // от первой неудачи проверки, а не от начала смены
-    }
-
-    internal fun closeOutage(kind: String) {
-        val start = outageAt
-        outageAt = 0L
-        if (start <= 0L) return
-        val sec = ((System.currentTimeMillis() - start) / 1000L).toInt()
-        try {
-            val day = java.time.LocalDate.now().toString()
-            val st = DowntimeStats.shared(storage.downtimeFile, storage.legacyDowntimeFiles)
-            if (st.add(kind, sec, day)) storage.log("DOWNTIME: связи не было $sec с (${DowntimeStats.kindTitle(kind)}). За сегодня: ${st.summary(day)}")
-            else storage.log("DOWNTIME: перерыв $sec с — дольше ${DowntimeStats.MAX_SEC / 60} мин, в учёт не беру (похоже, интернета не было совсем)")
-        } catch (_: Throwable) {
-        }
-    }
-
-    /**
-     * Одна кнопка «Не работает» вместо двух («Умная смена» и «Не открывается»). Сначала разбирается, где поломка: нет сети, нет интернета
-     * или туннель не отвечает — это дело «умной смены» (сервис не помечается закрытым, иначе сервер зря выпал бы на 3 дня).
-     * Если туннель жив и понятно, какой сервис открыт, значит не работает именно он — помечаем его на этом сервере и берём другой.
-     * Если сервис определить не удалось — «умная смена» подбирает сервер под открытое приложение.
-     */
-    /**
-     * (нет сети, сеть без интернета, туннель работает). Сначала быстрая проверка туннеля (до 5–10 с): ответил — значит, сеть есть, и
-     * 14-секундный опрос десятка адресов не нужен. Раньше кнопки «Не работает» и «Умная смена» ждали этот опрос всегда.
-     */
-    internal suspend fun quickNetState(): Triple<Boolean, Boolean, Boolean> {
-        val none = NetInfo.kind(this) == NetInfo.Kind.NONE
-        if (none) return Triple(true, false, false)
-        if (withContext(Dispatchers.IO) { try { healthy() } catch (_: Throwable) { false } }) return Triple(false, false, true)
-        val offline = withContext(Dispatchers.IO) { BlockDetector.classify(ModeDetector.measureConfirmed(this@PhoenixVpnService)) == BlockType.OFFLINE }
-        return Triple(false, offline, false)
-    }
 
     @Volatile internal var smartVerdictText = ""
 
@@ -1285,18 +533,33 @@ class PhoenixVpnService : VpnService() {
 
     // ---- отключение ----
 
-    internal suspend fun disconnect() {
+    internal suspend fun disconnect(from: String? = null) {
         // сразу останавливаем наблюдение: перебор запасных серверов держит блокировку, и «Отключить» не должно ждать его конца
         wantRunning = false
         settings.vpnWanted = false
         stopMonitors()
-        opLock.withLock { doDisconnect() }
+        opLock.withLock { doDisconnect(from) }
     }
 
-    internal fun doDisconnect() {
+    /** Отключение уже выполнено: повторный вызов (двойное нажатие, «Отключить» из уведомления и из окна, onRevoke) ничего не делает. Сбрасывается в [connect]. */
+    @Volatile private var disconnectDone = false
+
+    @Volatile private var repeatDisconnectLoggedAt = 0L
+
+    internal fun doDisconnect(from: String? = null) {
+        if (disconnectDone) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (DisconnectFrom.mayLogRepeat(repeatDisconnectLoggedAt, now)) { repeatDisconnectLoggedAt = now; storage.log(DisconnectFrom.repeatLine(from)) }
+            return
+        }
+        disconnectDone = true
         teardown()
         VpnState.set(VpnStatus())
-        storage.log("VPN: отключено")
+        try {
+            session.finish(android.os.SystemClock.elapsedRealtime(), android.os.Process.getElapsedCpuTime(), android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()), android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid()), PowerInfo.percent(this))
+                ?.let { storage.log("SESSION: $it") }
+        } catch (_: Throwable) { }
+        storage.log("VPN: отключено (${DisconnectFrom.label(from)})")
         stopForegroundCompat()
         stopSelf()
     }
@@ -1321,7 +584,7 @@ class PhoenixVpnService : VpnService() {
 
     override fun onRevoke() {
         // Пользователь отключил VPN из системы или включил другой.
-        scope.launch { disconnect() }
+        scope.launch { disconnect(DisconnectFrom.SYSTEM) }
     }
 
     override fun onDestroy() {
@@ -1336,70 +599,9 @@ class PhoenixVpnService : VpnService() {
         super.onDestroy()
     }
 
-    internal fun stopForegroundCompat() {
-        // stopForeground(Int) — с API 24; на Android 6 NoSuchMethodError (это Error, catch (Exception) его не ловит)
-        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE)
-        else @Suppress("DEPRECATION") stopForeground(true)
-    }
-
     @Volatile internal var lastTone: NotifyTone? = null
     @Volatile internal var lastNotifTitle = ""
     @Volatile internal var lastNotifText = ""
-
-    internal fun showForeground(title: String, text: String, tone: NotifyTone? = null) {
-        lastNotifTitle = title
-        lastNotifText = text
-        val st = VpnState.status.value
-        val t = tone ?: NotifyTone.of(st.phase == VpnPhase.CONNECTED, st.phase == VpnPhase.CONNECTING, text.let { if (st.note.isNotEmpty()) st.note else it }, st.sub)
-        lastTone = t
-        NotifChannels.ensure(this, CHANNEL_ID, tr("Phoenix: VPN и статус"), NotificationManager.IMPORTANCE_LOW)
-
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val stop = PendingIntent.getService(
-            this, 1, Intent(this, PhoenixVpnService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        // «Сменить сервер» открывает приложение со списком серверов (выбор или «автоматически»)
-        val switchIntent = PendingIntent.getActivity(
-            this, 2, Intent(this, MainActivity::class.java).putExtra(SwitchRequest.EXTRA_SHOW, true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val pinned = VpnState.pinned.value
-        val smartIntent = PendingIntent.getService(
-            this, 8, Intent(this, PhoenixVpnService::class.java).setAction(ACTION_FIX),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val unpinIntent = PendingIntent.getService(
-            this, 6, Intent(this, PhoenixVpnService::class.java).setAction(ACTION_UNPIN),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        val notification = androidx.core.app.NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(when (t) { NotifyTone.GREEN -> R.drawable.ic_stat_ok; NotifyTone.YELLOW -> R.drawable.ic_stat_search; NotifyTone.RED -> R.drawable.ic_stat_error })
-            .setContentTitle("Phoenix VPN · $title")
-            .setContentText(text)
-            .setColor(t.argb)
-            .setColorized(true)
-            .setContentIntent(open)
-            .addAction(if (pinned) androidx.core.app.NotificationCompat.Action.Builder(0, tr("Открепить"), unpinIntent).build() else androidx.core.app.NotificationCompat.Action.Builder(0, tr("Сменить сервер"), switchIntent).build())
-            .addAction(androidx.core.app.NotificationCompat.Action.Builder(0, tr("Не работает"), smartIntent).build())
-            .addAction(androidx.core.app.NotificationCompat.Action.Builder(0, tr("Отключить"), stop).build())
-            .setOngoing(true)
-            .build()
-
-        try {
-            if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
-        } catch (e: Exception) {
-            // прошивка не дала сделать службу «передним планом» (запрет фонового запуска на Android 12+, ограничения Vivo/Xiaomi):
-            // не роняем приложение — пишем причину; сам VPN-туннель от этого не зависит
-            try { Storage(this).log("VPN: система не дала показать уведомление службы: ${e.javaClass.simpleName}: ${e.message}") } catch (_: Throwable) {}
-        }
-    }
 
     companion object {
         const val ACTION_START = "com.phoenix.app.VPN_START"
@@ -1414,13 +616,13 @@ class PhoenixVpnService : VpnService() {
         const val ACTION_VETO = "com.phoenix.app.VPN_VETO"
         const val ACTION_BYPASS = "com.phoenix.app.VPN_BYPASS"
         const val EXTRA_LINK = "link"
+        const val EXTRA_FROM = "from"
         const val EXTRA_TITLE = "title"
         internal const val CHANNEL_ID = "phoenix_vpn"
         internal const val NOTIFICATION_ID = 4712
         internal const val TUN_ADDRESS = "10.89.64.2"
         internal const val TUN_ADDRESS_V6 = "fd89:6400::2"
         internal const val MTU = 1500
-        internal const val HEALTH_PERIOD_MS = 25_000L
         internal const val FOREGROUND_PERIOD_MS = 4_000L
         internal const val IDLE_PERIOD_MS = 60_000L
         internal const val MODE_QUICK_TRIES = 4
@@ -1506,8 +708,8 @@ class PhoenixVpnService : VpnService() {
             Thread(job, "phoenix-autostart").start()
         }
 
-        fun stop(context: Context) {
-            context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_STOP))
+        fun stop(context: Context, from: String = DisconnectFrom.APP) {
+            context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_STOP).putExtra(EXTRA_FROM, from))
         }
 
         /** Переключиться на сервер, выбранный в списке. */
@@ -1536,12 +738,12 @@ class PhoenixVpnService : VpnService() {
             try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_BYPASS)) } catch (_: Exception) {}
         }
 
-        /** «Открытый сервис не работает на этом сервере»: пометить и подобрать другой. */
         /** «Не работает»: гибрид «умной смены» и «не открывается» (см. fixCurrent). */
         fun fix(context: Context) {
             try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_FIX)) } catch (_: Exception) {}
         }
 
+        /** «Открытый сервис не работает на этом сервере»: пометить и подобрать другой. */
         fun veto(context: Context) {
             try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_VETO)) } catch (_: Exception) {}
         }
@@ -1549,77 +751,6 @@ class PhoenixVpnService : VpnService() {
         /** Снять ручное закрепление сервера: автоперебор снова может его менять. */
         fun unpin(context: Context) {
             try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_UNPIN)) } catch (_: Exception) {}
-        }
-    }
-}
-
-/**
- * Копит итоги поиска серверов и сохраняет их разом (чтобы не писать файл на каждый из сотен конфигов):
- * живые — в результаты проверок, ответившие на TCP, но не прошедшие через ядро — как мёртвые, недоступные по TCP — только в опыт сети
- * (в другой сети они могут быть живы, поэтому глобально мёртвыми не помечаются).
- */
-class SearchSink(private val storage: Storage, private val context: android.content.Context) {
-    internal val results = java.util.concurrent.ConcurrentLinkedQueue<Pair<Candidate, Long>>()
-    internal val total = java.util.concurrent.atomic.AtomicInteger()
-
-    /** Сколько проверок записано всего (в том числе уже сохранённых). */
-    val count: Int get() = total.get()
-
-    /** Сколько ещё ждёт сохранения. */
-    val pending: Int get() = results.size
-
-    internal val alive = java.util.concurrent.atomic.AtomicInteger()
-    internal val tcpFail = java.util.concurrent.atomic.AtomicInteger()
-    internal val coreFail = java.util.concurrent.atomic.AtomicInteger()
-    internal val unsupported = java.util.concurrent.atomic.AtomicInteger()
-    internal val hostSkipped = java.util.concurrent.atomic.AtomicInteger()
-
-    /** Вызывается после записи пачки результатов (перепроверка запоминает по ней, какие конфиги круга уже проверены). */
-    @Volatile var onFlushed: ((List<Pair<Candidate, Long>>) -> Unit)? = null
-
-    fun add(c: Candidate, ms: Long) {
-        results += c to ms
-        total.incrementAndGet()
-        when {
-            ms >= 0 -> alive.incrementAndGet()
-            ms == ServerSearch.TCP_FAIL -> tcpFail.incrementAndGet()
-            ms == CheckServices.UNSUPPORTED -> unsupported.incrementAndGet()
-            ms == ServerSearch.HOST_SKIPPED -> hostSkipped.incrementAndGet()
-            else -> coreFail.incrementAndGet()
-        }
-    }
-
-    /** «рабочих 3, TCP не открылся 40, ядро не получило ответ 12, не поддерживается 1» — для журнала. */
-    fun statsText(): String =
-        "рабочих ${alive.get()}, TCP не открылся ${tcpFail.get()}, ядро не получило ответ ${coreFail.get()}, не поддерживается ${unsupported.get()}" + (if (hostSkipped.get() > 0) ", пропущено по адресу ${hostSkipped.get()}" else "")
-
-    fun flush() {
-        val items = ArrayList<Pair<Candidate, Long>>()
-        while (true) items += results.poll() ?: break
-        if (items.isEmpty()) return
-        val date = java.time.LocalDate.now().toString()
-        // пачка отказов TCP без единого ответа (или интернета недавно не было) — это скорее сеть, чем серверы: ни «мёртв» на 2 дня, ни опыт не записываем
-        val netDown = FailoverGate.offlineRecently(ModeDetector.offlineAt, System.currentTimeMillis()) ||
-            (items.none { it.second >= 0 } && items.count { it.second == ServerSearch.TCP_FAIL } >= 20)
-        try {
-            val store = CheckStore(storage.checksFile)
-            store.modify { old ->
-                val updates = HashMap<String, CheckResult>()
-                for ((c, ms) in items) {
-                    val key = CheckStore.keyOf(c.link)
-                    val prev = old[key]
-                    when {
-                        ms >= 0 -> CheckUpdate.forLive(prev, ms, date, ConfigIdentity.address(c.link))?.let { updates[key] = it }
-                        ms == ServerSearch.TCP_FAIL || ms == CheckServices.UNSUPPORTED || ms == ServerSearch.HOST_SKIPPED -> {}
-                        else -> if (!netDown) updates[key] = CheckResult(date, CheckServices.FAILED, emptyMap(), host = ConfigIdentity.address(c.link))
-                    }
-                }
-                updates
-            }
-            val ctx = NetInfo.label(context)
-            try { onFlushed?.invoke(items) } catch (_: Throwable) { }
-            storage.history().record(items.filter { it.second != CheckServices.UNSUPPORTED && it.second != ServerSearch.HOST_SKIPPED && !(netDown && it.second == ServerSearch.TCP_FAIL) }.map { (c, ms) -> HistEvent(c.identity, ctx, ms >= 0, -1.0) })
-        } catch (_: Throwable) {
         }
     }
 }

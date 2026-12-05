@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.phoenix.app.Mode
 import com.phoenix.app.ServiceStatus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // ---------------------------------------------------------------- серверы
@@ -59,11 +63,15 @@ internal fun ServersPage(engine: Engine) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Серверы", style = MaterialTheme.typography.headlineMedium)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(query, { query = it }, label = { Text("Поиск по имени или стране (DE, NL…)") }, singleLine = true, modifier = Modifier.width(340.dp))
+            OutlinedTextField(query, { query = it }, label = { Text("Имя или страна: DE, NL", maxLines = 1, softWrap = false) }, singleLine = true, modifier = Modifier.width(340.dp))
             Switch(onlyAlive, { onlyAlive = it })
             Text("Только рабочие")
             Spacer(Modifier.weight(1f))
-            Text("${shown.size} из ${snap.servers.size}", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                if (snap.total > snap.servers.size) (if (shown.size == snap.servers.size) "показано ${shown.size} из ${snap.total}" else "найдено ${shown.size} среди ${snap.servers.size} (всего ${snap.total})")
+                else "${shown.size} из ${snap.servers.size}",
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
         if (snap.services.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -114,7 +122,7 @@ private fun ServerLine(row: ServerRow, serviceIds: List<String>, connected: Bool
         if (connected) {
             Text("подключён", Modifier.width(110.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         } else {
-            OutlinedButton(onClick = onConnect, enabled = enabled && row.alive != false, modifier = Modifier.width(110.dp)) { Text("Подключить") }
+            OutlinedButton(onClick = onConnect, enabled = enabled && row.alive != false, modifier = Modifier.widthIn(min = 110.dp)) { Text("Подключить", maxLines = 1, softWrap = false) }
         }
     }
 }
@@ -220,18 +228,29 @@ internal fun SettingsPage(engine: Engine) {
     val s = engine.settings
     val busy by engine.busy.collectAsState()
     val core by engine.coreVersion.collectAsState()
-    var mode by remember { mutableStateOf(s.mode) }
-    var interval by remember { mutableStateOf(s.intervalHours) }
-    var proxy by remember { mutableStateOf(s.systemProxy) }
-    var failover by remember { mutableStateOf(s.autoFailover) }
-    var autoConnect by remember { mutableStateOf(s.autoConnect) }
-    var checkSvc by remember { mutableStateOf(s.checkServices) }
-    var minimized by remember { mutableStateOf(s.startMinimized) }
-    var autostart by remember { mutableStateOf(Autostart.isEnabled()) }
-    var autostartError by remember { mutableStateOf("") }
-    var socks by remember { mutableStateOf(s.socksPort.toString()) }
-    var http by remember { mutableStateOf(s.httpPort.toString()) }
-    var bypass by remember { mutableStateOf(s.bypass.joinToString(", ")) }
+    val rev by engine.settingsRevision.collectAsState()
+    var mode by remember(rev) { mutableStateOf(s.mode) }
+    var interval by remember(rev) { mutableStateOf(s.intervalHours) }
+    var proxy by remember(rev) { mutableStateOf(s.systemProxy) }
+    var failover by remember(rev) { mutableStateOf(s.autoFailover) }
+    var autoConnect by remember(rev) { mutableStateOf(s.autoConnect) }
+    var checkSvc by remember(rev) { mutableStateOf(s.checkServices) }
+    var minimized by remember(rev) { mutableStateOf(s.startMinimized) }
+    var closeAct by remember(rev) { mutableStateOf(s.closeAction) }
+    var autostart by remember(rev) { mutableStateOf(Autostart.isEnabled()) }
+    var autostartError by remember(rev) { mutableStateOf("") }
+    var socks by remember(rev) { mutableStateOf(s.socksPort.toString()) }
+    var http by remember(rev) { mutableStateOf(s.httpPort.toString()) }
+    var bypass by remember(rev) { mutableStateOf(s.bypass.joinToString(", ")) }
+
+    var autoBackup by remember(rev) { mutableStateOf(s.autoBackup) }
+    var backupMsg by remember { mutableStateOf("") }
+    var confirmLoad by remember { mutableStateOf(false) }
+    var loadByHand by remember { mutableStateOf(false) }
+    val backupScope = rememberCoroutineScope()
+    val pick = remember { FilePickFlow(FilePicker(s, PortalFileChooser()) { engine.storage().log(it) }, backupScope) }
+    val saveCopy: suspend (java.io.File) -> Unit = { f -> backupMsg = withContext(Dispatchers.IO) { engine.exportBackup(f) } }
+    val loadCopy: suspend (java.io.File) -> Unit = { f -> backupMsg = withContext(Dispatchers.IO) { engine.importBackup(f) }; engine.reload() }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         Text("Настройки", style = MaterialTheme.typography.headlineMedium)
@@ -254,7 +273,11 @@ internal fun SettingsPage(engine: Engine) {
         }
 
         Section("Подключение") {
-            SwitchLine("Системный прокси", "Включать при подключении и возвращать прежние настройки при отключении (gsettings: Cinnamon, GNOME, MATE)", proxy) { proxy = it; s.systemProxy = it }
+            SwitchLine("Системный прокси", "Включать при подключении и возвращать прежние настройки при отключении. Среда: ${SystemProxy.describe()}", proxy) { proxy = it; s.systemProxy = it }
+            Text(
+                "Программы, которые читают только переменные окружения (curl, git, часть Electron), системный прокси не видят. Для них в терминале: ${ProxyPlan.envHint(s.socksPort, s.httpPort)}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             SwitchLine("Переключаться при обрыве", "Если сервер перестал отвечать, взять следующий по рейтингу", failover) { failover = it; s.autoFailover = it }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(socks, { v -> socks = v.filter { it.isDigit() }.take(5); socks.toIntOrNull()?.takeIf { it in 1024..65535 }?.let { s.socksPort = it } }, label = { Text("Порт SOCKS") }, singleLine = true, modifier = Modifier.width(150.dp))
@@ -267,6 +290,29 @@ internal fun SettingsPage(engine: Engine) {
             )
         }
 
+        if (KwinScript.isKde(System.getenv("XDG_CURRENT_DESKTOP"))) {
+            var kwinOn by remember { mutableStateOf(KwinScript().isInstalled()) }
+            var kwinError by remember { mutableStateOf("") }
+            var kwinBusy by remember { mutableStateOf(false) }
+            val kwinScope = rememberCoroutineScope()
+            Section("Открытое приложение (KDE)") {
+                Text(
+                    "Скрипт KWin сообщает Phoenix только имя приложения и его процесс; заголовки окон не передаются. Пока открытое приложение лишь пишется в журнал, выбор сервера не меняется.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Button(onClick = {
+                    kwinBusy = true
+                    kwinScope.launch {
+                        val e = withContext(Dispatchers.IO) { engine.setKwinScript(!kwinOn) }
+                        kwinError = e.orEmpty()
+                        if (e == null) kwinOn = !kwinOn
+                        kwinBusy = false
+                    }
+                }, enabled = !kwinBusy) { Text(if (kwinOn) "Не следить за открытым приложением (удалить скрипт)" else "Следить за открытым приложением (KDE)") }
+                if (kwinError.isNotBlank()) Text(kwinError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
         Section("Запуск") {
             SwitchLine("Запускать при входе в систему", "Свернутым в трей", autostart) {
                 val e = Autostart.set(it)
@@ -274,12 +320,52 @@ internal fun SettingsPage(engine: Engine) {
             }
             if (autostartError.isNotBlank()) Text(autostartError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             SwitchLine("Открываться свернутым", "Окно появится по значку в трее", minimized) { minimized = it; s.startMinimized = it }
+            Text("Крестик окна:", style = MaterialTheme.typography.bodyMedium)
+            Choice(CloseAction.entries.map { it to it.title }, closeAct) { closeAct = it; s.closeAction = it }
+            Text(
+                "Выйти совсем: кнопка «Выйти из Phoenix» слева внизу, пункт «Выход» в меню трея или команда phoenix --quit. Повторный запуск phoenix показывает окно уже работающего.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Section("Резервная копия") {
+            Text(
+                "Тот же файл, что делает телефон («Экспорт в файл»): его можно перенести на ПК и обратно любым способом. Данные обоих режимов и общие настройки переносятся; то, что действует только на телефоне, ПК хранит как есть и вернёт при следующем сохранении.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = { pick.start(true, "Сохранить копию", DesktopBackup.defaultName(java.time.LocalDateTime.now()), run = saveCopy) }, enabled = !pick.busy) { Text("Сохранить в файл…") }
+                OutlinedButton(onClick = { loadByHand = false; confirmLoad = true }, enabled = !pick.busy) { Text("Загрузить из файла…") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(onClick = { pick.start(true, "Сохранить копию", DesktopBackup.defaultName(java.time.LocalDateTime.now()), true, saveCopy) }, enabled = !pick.busy) { Text("Сохранить, введя путь вручную") }
+                TextButton(onClick = { loadByHand = true; confirmLoad = true }, enabled = !pick.busy) { Text("Загрузить, введя путь вручную") }
+            }
+            Text("Файл содержит ваши серверы — не публикуйте его.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            SwitchLine("Автокопия раз в неделю", "В ${engine.autoBackupDir.absolutePath}, хранятся 3 последние; делается после автосбора", autoBackup) { autoBackup = it; s.autoBackup = it }
+            if (backupMsg.isNotBlank()) SelectionContainer { Text(backupMsg, style = MaterialTheme.typography.bodySmall) }
         }
 
         Section("О программе") {
-            Text("Phoenix для Linux 3.9.65", style = MaterialTheme.typography.bodyMedium)
+            Text("Phoenix для Linux ${AppVersion.current}", style = MaterialTheme.typography.bodyMedium)
             SelectionContainer { Text("Данные: ${Paths.dataDir.absolutePath}", style = MaterialTheme.typography.bodySmall) }
             Text("Без окна: phoenix --collect (сбор и проверка, затем выход) — для cron или systemd-таймера.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+
+    if (confirmLoad) {
+        AlertDialog(
+            onDismissRequest = { confirmLoad = false },
+            title = { Text("Загрузить копию?") },
+            text = { Text("Настройки из файла заменят текущие общие настройки, а данные режимов (списки, свои источники, выбранные сервисы, обход) будут объединены с текущими или заменены, как на телефоне. Сделайте копию текущих данных, если они нужны.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLoad = false
+                    pick.start(false, "Загрузить копию", "", loadByHand, loadCopy)
+                }) { Text("Выбрать файл…") }
+            },
+            dismissButton = { TextButton(onClick = { confirmLoad = false }) { Text("Отмена") } },
+        )
+    }
+    pick.manual?.let { ManualPathDialog(it, pick.startDir()) { f -> pick.finishManual(f) } }
 }

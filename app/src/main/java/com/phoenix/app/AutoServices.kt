@@ -25,6 +25,11 @@ object AutoServices {
 
     /** @return сколько конфигов проверено */
     suspend fun run(context: Context, storage: Storage, limit: Int = LIMIT, all: Boolean = false): Int {
+        val opN = OpTracker.begin(OpTracker.SERVICES)
+        try { return runInner(context, storage, limit, all, opN) } finally { OpTracker.end(opN) }
+    }
+
+    private suspend fun runInner(context: Context, storage: Storage, limit: Int, all: Boolean, opN: Int): Int {
         if (!XrayCore.available || (!all && !AppSettings(context).autoServiceCheck)) return 0
         val services = storage.checkSelection().selected()
         if (services.isEmpty()) return 0
@@ -37,6 +42,7 @@ object AutoServices {
         if (todo.isEmpty()) return 0
         val names = rows.associate { CheckStore.keyOf(it.raw) to it.displayName }
         val started = System.currentTimeMillis()
+        val cpuStart = android.os.Process.getElapsedCpuTime()
         val checker = ServiceChecker(
             probe = { cfg, url -> ProbeShare.measure(cfg, url) { XrayCore.measureDelay(context, cfg, url) } },
             parallel = CheckLimits.parallel(context),
@@ -67,8 +73,8 @@ object AutoServices {
         }
         if (exitDone > 0) storage.log("EXIT: настоящая страна выхода определена у $exitDone конфигов")
         storage.log(
-            "SVC: сервисы ${services.joinToString(",") { it.short }} проверены у ${results.size} конфигов (рабочих ${alive.size}) " +
-                "за ${(System.currentTimeMillis() - started) / 1000} с"
+            "${OpTracker.tag("SVC", opN)}: сервисы ${services.joinToString(",") { it.short }} проверены у ${results.size} конфигов (рабочих ${alive.size}) " +
+                "за ${(System.currentTimeMillis() - started) / 1000} с" + CpuUsage.suffix(android.os.Process.getElapsedCpuTime() - cpuStart, System.currentTimeMillis() - started)
         )
         for ((key, r) in alive.entries.take(10)) {
             storage.log("SVC: [${names[key] ?: key}] ${ServicePlan.summary(r, services)}")

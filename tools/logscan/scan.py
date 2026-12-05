@@ -97,7 +97,7 @@ def scan(path):
             add(f'- {t:%H:%M:%S} предпроверка режима {m.group(1)} с, ответили {m.group(2)} из {m.group(3)}')
 
     # 8. прерванные перепроверки
-    ab = [(t, r) for t, r in rows if r.startswith('RECHECK: прервана')]
+    ab = [(t, r) for t, r in rows if re.match(r'RECHECK( #\d+)?: прервана', r)]
     add('\n### 8. Прерванные перепроверки')
     for t, r in ab: add(f'- {t:%H:%M:%S} {r[:110]}')
     if not ab: add('- нет')
@@ -112,6 +112,48 @@ def scan(path):
     if tg:
         same = sum('дата-центр отвечает (не 200/204)' in r for r in tg)
         add(f'\n### 10. TG-DC: {len(tg)} строк, из них «отвечает (не 200/204)»: {same} — {"проба ни разу не отличилась" if same == len(tg) else "есть различия"}')
+
+    # 11. состояние в момент EXIT (шаг 27): VPN включён/выключен, какие операции шли
+    ex = [r for _, r in rows if r.startswith('EXIT:') and 'в момент завершения:' in r]
+    if ex:
+        add(f'\n### 11. Состояние в момент завершения процесса: {len(ex)} записей')
+        vpn = collections.Counter('VPN включён' if 'VPN включён' in r else 'VPN выключен' if 'VPN выключен' in r else 'VPN: не записано' for r in ex)
+        add('- ' + ', '.join(f'{k}: {v}' for k, v in vpn.most_common()))
+        ops = collections.Counter()
+        for r in ex:
+            tail = r.split('в момент завершения:', 1)[1]
+            for k in ('перепроверка', 'сбор', 'проверка целей', 'проверка сервисов', 'смена сервера'):
+                if k in tail: ops[k] += 1
+            if 'тяжёлых операций не шло' in tail: ops['операций не шло'] += 1
+            if 'состояние не записано' in tail: ops['состояние не записано'] += 1
+        add('- операции: ' + (', '.join(f'{k} {v}' for k, v in ops.most_common()) or 'нет данных'))
+        scr = sum('экран выкл' in r for r in ex)
+        add(f'- экран выключен в {scr} из {len(ex)}')
+
+    # 12. процессор по операциям (шаг 27): «… · процессор процесса N с (…)»
+    cpu = collections.defaultdict(list)
+    for _, r in rows:
+        m = re.search(r'^([A-Z]+)(?: #\d+)?: .*процессор процесса (\d+)(?:,(\d))? с', r)
+        if m: cpu[m.group(1)].append(int(m.group(2)) + (int(m.group(3) or 0) / 10))
+    if cpu:
+        add('\n### 12. Процессор процесса по операциям (параллельные операции считаются вместе)')
+        for k, v in sorted(cpu.items(), key=lambda kv: -sum(kv[1])):
+            add(f'- {k}: {len(v)} раз, сумма {sum(v):.0f} с, максимум {max(v):.0f} с')
+
+    # 13. откуда отключали (шаг 27)
+    src = collections.Counter(re.match(r'VPN: отключено \(([^)]*)\)', r).group(1) for _, r in rows if re.match(r'VPN: отключено \(', r))
+    rep = sum(1 for _, r in rows if r.startswith('VPN: повторное отключение'))
+    if src or rep:
+        add('\n### 13. Источники отключения')
+        for k, v in src.most_common(): add(f'- {k}: {v}')
+        if rep: add(f'- повторных отключений: {rep}')
+
+    # 14. PAUSE по видам (шаг 27б/в)
+    pa = [r for _, r in rows if r.startswith('PAUSE:')]
+    if pa:
+        kinds = collections.Counter('сон телефона' if 'сон телефона' in r else 'заморозка' if 'заморозк' in r else 'смешанное' if 'частично сон' in r else 'другое' for r in pa)
+        add(f'\n### 14. PAUSE: {len(pa)} строк — ' + ', '.join(f'{k} {v}' for k, v in kinds.most_common()))
+        if kinds.get('заморозка'): add('- есть «заморозка процесса»: прошивка держала процесс без процессора (проверить Xiaomi/MIUI)')
     return '\n'.join(out)
 
 if __name__ == '__main__':

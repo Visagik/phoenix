@@ -1,0 +1,15 @@
+{
+    "KPlugin": {
+        "Id": "phoenix-active",
+        "Name": "Phoenix: активное приложение",
+        "Description": "Сообщает Phoenix имя и номер процесса активного окна (заголовок окна не передаётся)",
+        "Icon": "preferences-system-windows",
+        "Authors": [{ "Name": "Phoenix" }],
+        "License": "MIT",
+        "Version": "1.0",
+        "EnabledByDefault": false
+    },
+    "KPackageStructure": "KWin/Script",
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

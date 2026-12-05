@@ -60,8 +60,11 @@ object UpdateChecker {
                 null
             }
         }
-        return UpdateOutcome(body != null, body?.let { UpdateCheck.parse(it) })
+        return UpdateOutcome(body != null, body?.let { UpdateCheck.parse(it, LiteProfile.ON, AppSettings(context).updateChannel) })
     }
+
+    /** Строка журнала о выбранной версии: «версия «обычная»» / «версия «для тестировщиков»» (не выбрана — «не выбрана»). */
+    fun channelLog(channel: String?): String = "версия «" + when (channel) { UpdateCheck.CHANNEL_DEBUG -> "для тестировщиков"; UpdateCheck.CHANNEL_RELEASE -> "обычная"; else -> "не выбрана" } + "»"
 
     /** Проверить сейчас, записать итог в настройки и (если версия новая и о ней ещё не сообщали) показать уведомление. */
     fun run(context: Context, notify: Boolean = true): UpdateOutcome {
@@ -76,10 +79,12 @@ object UpdateChecker {
             settings.updateApkUrl = rel.apkUrl
             settings.updateApkSha = rel.apkSha256
             settings.updateApkSize = rel.apkSize
+            settings.updateVariantsBoth = rel.variantsBoth
+            if (!LiteProfile.ON) { try { Storage(context).log("UPDATE: " + UpdateChecker.channelLog(settings.updateChannel)) } catch (_: Throwable) { } }
             val local = currentVersion(context)
             // до показа уведомления выясняем, встанет ли обновление поверх; без отпечатка в описании сохраняем прежний вывод по той же версии
             settings.updateReinstall = UpdateCheck.isNewer(rel.tag, local) && when {
-                rel.signingSha256.isNotEmpty() -> ReinstallPlan.neededByRelease(AppSigning.ownCerts(context), rel.signingSha256)
+                rel.signingSet.isNotEmpty() -> ReinstallPlan.neededByRelease(AppSigning.ownCerts(context), rel.signingSet)
                 else -> prevTag == rel.tag && settings.updateReinstall
             }
             if (notify && UpdateCheck.shouldNotify(rel.tag, local, settings.updateNotified)) {
@@ -115,13 +120,7 @@ object UpdateChecker {
         false
     }
 
-    /** Lite: проверка обновлений не работает; задачу, если она была, снимаем. */
-    fun cancel(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork("phoenix_update_check")
-    }
-
     fun schedule(context: Context) {
-        if (LiteProfile.ON) return
         val request = PeriodicWorkRequestBuilder<UpdateWorker>(24, TimeUnit.HOURS)
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()

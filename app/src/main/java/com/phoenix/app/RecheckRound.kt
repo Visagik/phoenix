@@ -53,5 +53,5 @@ object RecheckRound {
     }
 
     /** Строка журнала при продолжении круга. */
-    fun resumeLine(r: Round, fmt: (Long) -> String): String = "RECHECK: продолжаю круг от ${fmt(r.startedAt)}, уже проверено ${r.keys.size}"
+    fun resumeLine(m: Mode, r: Round, fmt: (Long) -> String): String = "RECHECK: продолжаю круг «${m.title}» от ${fmt(r.startedAt)}, уже проверено ${r.keys.size}"
 }

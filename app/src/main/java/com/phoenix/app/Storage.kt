@@ -167,7 +167,13 @@ class Storage(context: Context, val mode: Mode = Mode.read(context.applicationCo
             // Storage(context) создаётся заново в разных местах, поэтому замок общий на файл, а не на объект: иначе обрезка одного писателя затирала бы строки другого
             synchronized(lockFor(logFile)) {
                 LogTrim.trimIfNeeded(logFile) // копится до 5 МБ, потом уходят самые старые строки
-                logFile.appendText("${OffsetDateTime.now()} ${LogMask.apply(message)}\n")
+                val zone = java.time.ZoneId.systemDefault()
+                // одинаковые строки подряд сворачиваются в «(повторилось N раз за M с)»; состояние общее на файл, под тем же замком
+                val lines = ArrayList<TimedLine>()
+                // первая запись нового дня: сначала итог прошлого (сравнение строки даты, без таймера)
+                try { DayStats.check(today, android.os.Process.getElapsedCpuTime())?.let { lines += TimedLine(System.currentTimeMillis(), "DAY: $it") } } catch (_: Throwable) { }
+                lines += repeatFor(logFile).accept(LogMask.apply(message), System.currentTimeMillis())
+                if (lines.isNotEmpty()) logFile.appendText(lines.joinToString("") { "${OffsetDateTime.ofInstant(java.time.Instant.ofEpochMilli(it.at), zone)} ${it.text}\n" })
             }
         } catch (_: Exception) {
         }
@@ -187,6 +193,11 @@ class Storage(context: Context, val mode: Mode = Mode.read(context.applicationCo
 
     companion object {
         private val fileLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+        private val repeats = java.util.concurrent.ConcurrentHashMap<String, LogRepeat>()
+
+        /** Свёртка повторов — своя на каждый файл журнала (вызывать под замком [lockFor]). */
+        internal fun repeatFor(f: File): LogRepeat = repeats.getOrPut(f.absolutePath) { LogRepeat() }
 
         /** Один замок на путь файла. */
         internal fun lockFor(f: File): Any = fileLocks.getOrPut(f.absolutePath) { Any() }

@@ -1,6 +1,5 @@
 package com.phoenix.desktop
 
-import com.phoenix.app.Baseline
 import com.phoenix.app.CheckResult
 import com.phoenix.app.CheckService
 import com.phoenix.app.CheckServices
@@ -11,7 +10,6 @@ import com.phoenix.app.ConfigRepository
 import com.phoenix.app.DefaultSources
 import com.phoenix.app.ExitStore
 import com.phoenix.app.GeoIp
-import com.phoenix.app.LocalSocks
 import com.phoenix.app.NetHooks
 import com.phoenix.app.Ranking
 import com.phoenix.app.ServerHosts
@@ -52,7 +50,8 @@ data class ServerRow(
     val services: Map<String, ServiceStatus>,
 )
 
-data class Snapshot(val servers: List<ServerRow>, val services: List<CheckService>, val stamp: Long = System.currentTimeMillis())
+/** [total] — сколько разных серверов в рейтинге всего; в [servers] только первые 300 из них. */
+data class Snapshot(val servers: List<ServerRow>, val services: List<CheckService>, val stamp: Long = System.currentTimeMillis(), val total: Int = servers.size)
 
 data class SourceRow(val url: String, val mine: Boolean, val active: Boolean, val status: String, val lastDate: String)
 
@@ -84,20 +83,29 @@ class Engine(private val scope: CoroutineScope) {
 
     private val taskLock = Mutex()
     private var clientProc: XrayProc? = null
-    private var proxyBefore: Map<String, String>? = null
     private var proxyChanged = false
-    private var monitor: Job? = null
+    private val monitor = DesktopMonitor(
+        scope, { storage() }, { settings.autoFailover }, { exclude -> bestLink(exclude) },
+        { link, name -> connectInternal(link, name) }, { clientProc?.isRunning == true }, _connection, _message,
+    )
     private var scheduler: Job? = null
+    private var netWatch: Job? = null
+    private var sleepWatch: Job? = null
+    private val foreground = ForegroundLog(ProcessHandle.current().pid().toInt())
+    private var activeSource: ActiveSource? = null
+    /** Как создать приём «какое окно активно» (D-Bus); задаёт окно (Main), чтобы Engine не зависел от dbus-java. */
+    var activeSourceFactory: (() -> ActiveSource)? = null
 
     fun storage(): Storage = Storage(Paths.context, settings.mode)
 
     /** Нужно один раз при старте: язык, база стран, остатки прошлого запуска. */
     fun init() {
+        Orphans.sweep { storage().log(it) }
         XrayProc.sweepRunDir()
         GeoIp.source = { Engine::class.java.getResourceAsStream("/geoip4.bin") ?: throw java.io.FileNotFoundException("geoip4.bin") }
         Tr.loader = { lang -> Engine::class.java.getResourceAsStream("/i18n/$lang.tsv")?.use { it.readBytes().toString(Charsets.UTF_8) } }
         Tr.override = settings.lang.ifBlank { null }
-        NetHooks.label = { "linux" }
+        LinuxNet.install { storage().log(it) }
         refreshCoreInfo()
         scope.launch(Dispatchers.Default) { reload() }
     }
@@ -135,7 +143,8 @@ class Engine(private val scope: CoroutineScope) {
             )
         )
         val byLink = rows.associateBy { it.raw }
-        val list = Ranking.distinctServers(ranked).take(300).mapNotNull { c ->
+        val distinct = Ranking.distinctServers(ranked)
+        val list = distinct.take(300).mapNotNull { c ->
             val row = byLink[c.link] ?: return@mapNotNull null
             val check = checks[CheckStore.keyOf(c.link)]
             ServerRow(
@@ -150,7 +159,7 @@ class Engine(private val scope: CoroutineScope) {
                 services = services.associate { s -> s.id to (check?.status(s.id) ?: ServiceStatus.UNKNOWN) },
             )
         }
-        return Snapshot(list, services)
+        return Snapshot(list, services, total = distinct.size)
     }
 
     fun sources(): List<SourceRow> {
@@ -221,6 +230,7 @@ class Engine(private val scope: CoroutineScope) {
         val a = doCollect()
         val b = doChecks()
         settings.lastRunMs = System.currentTimeMillis()
+        DesktopBackup.autoRunIfDue(Paths.dataDir, settings, backupStoreFile, autoBackupDir, System.currentTimeMillis()) { storage().log(it) }
         if (settings.autoConnect && _connection.value == null) bestLink()?.let { connectInternal(it.first, it.second) }
         "$a\n$b"
     }
@@ -331,71 +341,113 @@ class Engine(private val scope: CoroutineScope) {
         var note = ""
         if (settings.systemProxy) {
             if (SystemProxy.available) {
-                proxyBefore = SystemProxy.snapshot()
                 proxyChanged = SystemProxy.enable(socks, http)
-                if (!proxyChanged) note = " Системный прокси включить не удалось — укажите SOCKS 127.0.0.1:$socks вручную."
+                if (proxyChanged) st.log("PROXY: системный прокси включён (${SystemProxy.describe()})")
+                else note = " Системный прокси включить не удалось — укажите SOCKS 127.0.0.1:$socks вручную."
             } else {
-                note = " gsettings не найден: укажите в программах SOCKS 127.0.0.1:$socks или HTTP 127.0.0.1:$http."
+                note = SystemProxy.unavailableNote(socks, http)
             }
         }
         st.saveLastConnection(link, name)
         st.log("DESK: подключено к «$name»")
         _connection.value = Connection(link, name, System.currentTimeMillis(), null)
-        startMonitor(health, auth, link)
+        monitor.start(health, auth, link)
         return "Подключено: $name.$note"
     }
 
     private fun stopClient() {
-        monitor?.cancel()
-        monitor = null
+        monitor.stop()
         clientProc?.stop()
         clientProc = null
-        if (proxyChanged) {
-            SystemProxy.restore(proxyBefore)
-            proxyChanged = false
-            proxyBefore = null
-        }
+        restoreProxy()
         _connection.value = null
     }
 
-    private fun startMonitor(healthPort: Int, auth: SocksAuth, link: String) {
-        monitor?.cancel()
-        monitor = scope.launch(Dispatchers.Default) {
-            var bad = 0
-            val tried = HashSet<String>().apply { add(link) }
-            delay(3_000)
-            while (isActive) {
-                val ok = try {
-                    LocalSocks.get(healthPort, auth, Baseline.PRIMARY, connectTimeoutMs = 6_000, readTimeoutMs = 6_000).use { it.code == 200 || it.code == 204 }
-                } catch (_: Exception) {
-                    false
-                }
-                _connection.value = _connection.value?.copy(healthy = ok)
-                bad = if (ok) 0 else bad + 1
-                if (!ok && clientProc?.isRunning != true) bad = 3
-                if (bad >= 3 && settings.autoFailover) {
-                    val st = storage()
-                    st.log("DESK: сервер не отвечает, ищу другой")
-                    val next = bestLink(tried)
-                    if (next == null) {
-                        _message.value = "Сервер перестал отвечать, запасного нет. Нажмите «Собрать и проверить»."
-                        bad = 0
-                    } else {
-                        tried += next.first
-                        val m = connectInternalFromMonitor(next.first, next.second)
-                        _message.value = "Переключился на «${next.second}». $m"
-                        return@launch
-                    }
-                }
-                delay(20_000)
-            }
-        }
+    /** Возвращает прежние настройки системного прокси, если мы их меняли (повторный вызов ничего не делает). */
+    private fun restoreProxy() {
+        if (!proxyChanged) return
+        val ok = SystemProxy.restore()
+        storage().log(if (ok) "PROXY: прежние настройки системного прокси возвращены" else "PROXY: не удалось вернуть прежние настройки системного прокси")
+        proxyChanged = false
     }
 
-    /** Переключение изнутри монитора: старый монитор завершается сам (return@launch), новый запускается в connectInternal. */
-    private fun connectInternalFromMonitor(link: String, name: String): String = connectInternal(link, name)
-
     // ---------- расписание ----------
+
+    /** Только в окне: если прошлый запуск не вернул системный прокси (аварийное завершение), вернуть его сейчас. */
+    fun recoverProxy() {
+        SystemProxy.recoverLeftover()?.let { storage().log(it) }
+    }
+
+    /** Слежение за сетью (смена Wi-Fi и т. п.) только в окне: при `--collect` не нужно. */
+    fun startNetWatch() {
+        netWatch?.cancel()
+        netWatch = LinuxNet.watch(scope) { storage().log(it) }
+    }
+
+    /** Сон и пробуждение системы (logind) — только в окне. */
+    fun startSleepWatch() {
+        sleepWatch?.cancel()
+        sleepWatch = LinuxSleep.watch(scope, log = { storage().log(it) }, onSleep = { monitor.onSleep() }, onWake = { sleptMs -> monitor.onWake(sleptMs) })
+    }
+
+    /** Приём «какое приложение открыто» (на KDE — от скрипта KWin по D-Bus); только в окне. Пока только журнал: выбор сервера не меняется. */
+    fun startForegroundWatch() {
+        val make = activeSourceFactory ?: return
+        activeSource?.stop()
+        val src = make()
+        val err = src.start { resourceClass, pid ->
+            foreground.onActivated(resourceClass, pid, System.currentTimeMillis())?.let { storage().log(it) }
+        }
+        if (err != null) storage().log("APP: $err — за открытым приложением не слежу")
+        activeSource = src.takeIf { err == null }
+    }
+
+    /** Недавние приложения (за 20 минут, свежие первыми, без заголовков окон) — для будущего выбора сервера по открытому приложению. */
+    fun recentApps(): List<RecentApp> = foreground.recent(System.currentTimeMillis())
+
+    private val _settingsRev = MutableStateFlow(0)
+
+    /** Растёт, когда настройки изменились не из окна (загрузка копии): экран настроек перечитывает значения. */
+    val settingsRevision: StateFlow<Int> get() = _settingsRev
+
+    /** Где ПК хранит значения «только телефон» из загруженных копий (вернутся в следующий экспорт). */
+    val backupStoreFile: File get() = File(Paths.dataDir, "phone_only_backup.txt")
+
+    /** Папка автокопий. */
+    val autoBackupDir: File get() = File(Paths.dataDir, "backups")
+
+    /** Сохранить копию в [file] (права 0600). Возвращает текст для окна; вызывать не из потока окна. */
+    fun exportBackup(file: File): String = try {
+        val text = DesktopBackup.export(Paths.dataDir, settings, backupStoreFile)
+        DesktopBackup.write0600(file, text)
+        storage().log("BACKUP: копия сохранена (${text.length / 1024} КБ)")
+        "Копия сохранена: ${file.absolutePath} (${text.lines().size} строк)"
+    } catch (e: Exception) {
+        storage().log("BACKUP: не удалось сохранить: ${e.message}")
+        "Не удалось сохранить: ${e.message}"
+    }
+
+    /** Загрузить копию из [file]; итог — отчёт `ImportReport` (и в журнал). Вызывать не из потока окна. */
+    fun importBackup(file: File): String = try {
+        val report = DesktopBackup.import(Paths.dataDir, DesktopBackup.readFile(file), settings, backupStoreFile)
+        Tr.override = settings.lang.ifBlank { null }
+        _settingsRev.value = _settingsRev.value + 1
+        storage().log("BACKUP: импорт — " + report.notes.joinToString("; "))
+        "Импорт выполнен:\n" + report.text()
+    } catch (e: com.phoenix.app.BackupFormatException) {
+        storage().log("BACKUP: импорт не удался: ${e.message}")
+        "Не удалось: ${e.message}"
+    } catch (e: Exception) {
+        storage().log("BACKUP: импорт не удался: ${e.message}")
+        "Не удалось прочитать файл: ${e.message}"
+    }
+
+    /** Кнопка в «Настройках»: поставить (true) или удалить (false) скрипт KWin. Возвращает текст ошибки или null; журнал пишет сам. */
+    fun setKwinScript(install: Boolean): String? {
+        val s = KwinScript()
+        val log = { line: String -> storage().log(line) }
+        return if (install) s.install(log) else s.uninstall(log)
+    }
 
     fun startScheduler() {
         scheduler?.cancel()
@@ -409,9 +461,43 @@ class Engine(private val scope: CoroutineScope) {
         }
     }
 
+    /** Освобождение замка единственного экземпляра и сокета; задаёт Main (последний шаг выхода). */
+    var releaseInstance: () -> Unit = {}
+
+    /** Что сделать, когда выход запрошен из окна или из трея: выйти и закрыть приложение; задаёт Main. */
+    var onQuitRequest: () -> Unit = { quit() }
+
+    /** Кнопки «Выйти из Phoenix» вызывают это. */
+    fun requestQuit() = onQuitRequest()
+
+    /** Сбор по команде `collect` от второго запуска (`phoenix --collect`, пока окно открыто): false — другая задача уже идёт. */
+    fun collectFromIpc(): Boolean {
+        if (_busy.value != null) return false
+        refreshAll()
+        return true
+    }
+
+    /**
+     * Нормальный выход: слежения → возврат системного прокси → ядро (до 3 с, затем принудительно) → имя D-Bus → замок и сокет.
+     * Один раз за жизнь процесса: повторные вызовы (трей, кнопка, `quit`, хук SIGTERM) ждут и ничего не повторяют.
+     */
+    private val exitSeq = ExitSequence(
+        listOf(
+            "слежения" to { scheduler?.cancel(); netWatch?.cancel(); sleepWatch?.cancel(); monitor.stop() },
+            "системный прокси" to { restoreProxy() },
+            "ядро Xray" to { stopClient(); core.close() },
+            "имя D-Bus" to { activeSource?.stop(); activeSource = null },
+            "замок и сокет" to { releaseInstance() },
+        ),
+    ) { storage().log(it) }
+
+    fun quit(): Boolean {
+        val first = exitSeq.run()
+        return first
+    }
+
+    /** Прежнее имя (сбор без окна); то же, что [quit]. */
     fun shutdown() {
-        scheduler?.cancel()
-        stopClient()
-        core.close()
+        quit()
     }
 }

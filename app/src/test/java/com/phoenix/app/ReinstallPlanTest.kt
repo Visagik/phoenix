@@ -46,4 +46,34 @@ class ReinstallPlanTest {
         assertEquals("Phoenix-v3.9.68.apk", ReinstallPlan.apkFileName("v3.9.68/../"))
         assertEquals("Phoenix-new.apk", ReinstallPlan.apkFileName("///"))
     }
+
+    // ---------- ротация ключа: несколько отпечатков в заметках ----------
+
+    private val c = "c".repeat(64)
+    private fun colon(h: String) = h.chunked(2).joinToString(":").uppercase()
+
+    @Test fun notesWithOneFingerprintLikeBefore() {
+        assertEquals(setOf(a), UpdateCheck.signingSetFromNotes("Подпись: $a"))
+        assertEquals(a, UpdateCheck.signingFromNotes("Подпись: $a"))
+        assertFalse(ReinstallPlan.neededByRelease(setOf(a), setOf(a)))
+        assertTrue(ReinstallPlan.neededByRelease(setOf(a), setOf(b)))
+    }
+
+    @Test fun notesWithTwoFingerprints() {
+        val notes = "Phoenix 3.9.70\nПодпись: ${colon(a)} (прежний ключ, обновление встаёт поверх)\nПодпись нового ключа: $b\nЧто нового"
+        assertEquals(listOf(a, b), UpdateCheck.signingSetFromNotes(notes).toList())
+        assertEquals("первый отпечаток — как у версий 3.9.65–3.9.68", a, UpdateCheck.signingFromNotes(notes))
+        val set = UpdateCheck.signingSetFromNotes(notes)
+        assertFalse("совпал первый", ReinstallPlan.neededByRelease(setOf(a), set))
+        assertFalse("совпал второй", ReinstallPlan.neededByRelease(setOf(b), set))
+        assertFalse("свой ключ — один из нескольких (история)", ReinstallPlan.neededByRelease(setOf(c, b), set))
+        assertTrue("ни один не совпал", ReinstallPlan.neededByRelease(setOf(c), set))
+    }
+
+    @Test fun notesWithoutFingerprintOrWithOddFormat() {
+        assertEquals(emptySet<String>(), UpdateCheck.signingSetFromNotes("Подпись: не указана\nsha256 контрольная сумма: $a"))
+        assertFalse("нет отпечатка — не тревожим", ReinstallPlan.neededByRelease(setOf(a), emptySet<String>()))
+        assertEquals(setOf(a, b), UpdateCheck.signingSetFromNotes("Signing: ${a.uppercase()}\nsignature = ${colon(b)}"))
+        assertFalse(ReinstallPlan.neededByRelease(setOf(a), UpdateCheck.signingSetFromNotes("Signing: ${a.uppercase()}")))
+    }
 }

@@ -40,7 +40,7 @@ class PhoenixTileService : TileService() {
     private fun act() {
         val phase = VpnState.status.value.phase
         if (phase == VpnPhase.CONNECTED || phase == VpnPhase.CONNECTING) {
-            PhoenixVpnService.stop(this)
+            PhoenixVpnService.stop(this, DisconnectFrom.TILE)
             return
         }
         if (VpnService.prepare(this) != null) {

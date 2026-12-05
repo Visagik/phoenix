@@ -324,20 +324,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Состояние проверки обновлений для плашки и страницы «Обновления». */
-    data class UpdateUi(val tag: String = "", val url: String = "", val checkedAt: Long = 0L, val busy: Boolean = false, val failed: Boolean = false, val reinstall: Boolean = false) {
+    data class UpdateUi(val tag: String = "", val url: String = "", val checkedAt: Long = 0L, val busy: Boolean = false, val failed: Boolean = false, val reinstall: Boolean = false, val channel: String? = null, val variantsBoth: Boolean = false) {
         fun newer(current: String) = UpdateCheck.isNewer(tag, current)
+        /** Та же версия, но в выбранном варианте («Обычная» / «Для тестировщиков»): есть только если в выпуске оба файла full. */
+        fun variantOffer(current: String, installedDebug: Boolean) = UpdateCheck.sameVersionOffer(tag, current, installedDebug, channel, variantsBoth, LiteProfile.ON)
     }
 
     private fun updateFromSettings(busy: Boolean = false, failed: Boolean = false) =
-        AppSettings(getApplication()).let { UpdateUi(it.updateTag, it.updateUrl, it.updateCheckedAt, busy, failed, it.updateReinstall) }
+        AppSettings(getApplication()).let { UpdateUi(it.updateTag, it.updateUrl, it.updateCheckedAt, busy, failed, it.updateReinstall, it.updateChannel, it.updateVariantsBoth) }
 
     private val _update = MutableStateFlow(updateFromSettings())
     val update: StateFlow<UpdateUi> = _update.asStateFlow()
 
+    /** Выбор версии («Обычная» / «Для тестировщиков») на странице «Обновления»: запоминает, пишет в журнал и сразу проверяет релиз, чтобы подставить нужный файл. */
+    fun setUpdateChannel(channel: String) {
+        if (LiteProfile.ON) return
+        val s = AppSettings(getApplication())
+        s.updateChannel = channel
+        try { storage.log("UPDATE: " + UpdateChecker.channelLog(s.updateChannel)) } catch (_: Throwable) { }
+        _update.value = updateFromSettings()
+        checkUpdate(force = true)
+    }
+
     /** [force] — по кнопке; без неё проверяет только если с прошлого раза прошло больше суток. */
     fun checkUpdate(force: Boolean) {
         val app = getApplication<Application>()
-        if (LiteProfile.ON || _update.value.busy || (!force && !UpdateChecker.due(app))) return
+        if (_update.value.busy || (!force && !UpdateChecker.due(app))) return
         _update.value = updateFromSettings(busy = true)
         Thread {
             val out = try { UpdateChecker.run(app) } catch (_: Throwable) { null }
@@ -956,6 +968,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setMode(m: Mode) {
         if (m == storage.mode) return
         val app = getApplication<Application>()
+        ModeReason.note(ModeReason.MANUAL, System.currentTimeMillis())
         Mode.write(app.filesDir, m)
         AppSettings(app).let { it.manualModeAt = System.currentTimeMillis(); it.manualModeNet = NetInfo.label(app) }
         storage = Storage(app)

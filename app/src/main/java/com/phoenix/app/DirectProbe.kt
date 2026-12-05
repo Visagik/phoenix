@@ -86,6 +86,8 @@ object DirectProbe {
         }
         // закрытое напрямую подтверждаем второй проверкой в этом же проходе: иначе вывод «через VPN» появлялся только со следующего прохода
         // (при смене сети на мобильную DeepSeek, Qwen и Steam часами шли напрямую и не открывались)
+        // сеть сменилась за время первого прохода — результат чужой сети: не записываем ни его, ни повторную проверку
+        NetInfo.label(context).let { nowNet -> if (BypassGuard.drop(net, nowNet)) { storage.log(BypassGuard.line(net, nowNet)); return 0 } }
         val failed = entries.filter { ok[it.id] == false && !DirectLearn.blocked(DirectLearn.entry(old, net, it.id)) }
         val again = HashMap<String, Boolean>()
         if (failed.isNotEmpty()) {
@@ -98,6 +100,8 @@ object DirectProbe {
                 pool2.shutdownNow()
             }
         }
+        // и между проходами (повторная проверка идёт через 4 с)
+        NetInfo.label(context).let { nowNet -> if (BypassGuard.drop(net, nowNet)) { storage.log(BypassGuard.line(net, nowNet)); return 0 } }
         var next: Map<String, LearnEntry> = old
         var changes = 0
         for (e in entries) {
@@ -127,7 +131,7 @@ object DirectProbe {
         storage.log(
             "BYPASS: сеть $net, проверено напрямую ${ok.size} из ${all.size}, открылось ${ok.values.count { it }}, доверенных $trusted, через VPN сейчас: " +
                 (if (blocked.isEmpty()) "нет" else blocked.joinToString()) + (if (changes > 0) " (применяю к работающему VPN)" else "") +
-                (if (ruWhy.isNotEmpty()) "; российские не открылись напрямую: $ruWhy" else ""),
+                (if (ruWhy.isNotEmpty()) "; российские не открылись напрямую: $ruWhy" else "") + SwitchTiming.netShiftNote(net, NetInfo.label(context)),
         )
         if (changes > 0) {
             PhoenixVpnService.applyBypass(context)

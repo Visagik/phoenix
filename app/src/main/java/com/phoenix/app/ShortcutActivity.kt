@@ -14,7 +14,7 @@ class ShortcutActivity : Activity() {
         when (intent?.action) {
             ACTION_FIX -> if (phase == VpnPhase.CONNECTED) PhoenixVpnService.fix(this) else notConnected()
             ACTION_SWITCH -> if (phase == VpnPhase.CONNECTED) PhoenixVpnService.switchServer(this) else notConnected()
-            ACTION_STOP -> if (phase != VpnPhase.IDLE) PhoenixVpnService.stop(this) else notConnected()
+            ACTION_STOP -> if (phase != VpnPhase.IDLE) PhoenixVpnService.stop(this, DisconnectFrom.SHORTCUT) else notConnected()
         }
         finish()
     }

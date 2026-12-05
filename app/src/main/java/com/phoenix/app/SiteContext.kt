@@ -76,6 +76,15 @@ object SiteMatch {
     }
 }
 
+/**
+ * Считается ли пакет «открытым приложением пользователя» при подборе сервера под него (разбор 3.9.68, П8: «Безопасность» MIUI
+ * и «Заметки» принимались за приложение, под которое подбирают сервер). Системный пакет не считается, если он не цель, не браузер и не известное приложение с адресом проверки (YouTube, Telegram и т. п.).
+ */
+object UserApp {
+    fun counts(pkg: String, isSystem: Boolean, isTarget: Boolean, isBrowser: Boolean, isKnown: Boolean): Boolean =
+        pkg.isNotEmpty() && (!isSystem || isTarget || isBrowser || isKnown)
+}
+
 /** Недавние приложения по событиям «вышло на передний план» (пакет, время). */
 object RecentApps {
     fun pick(events: List<Pair<String, Long>>, exclude: Set<String>, now: Long, windowMs: Long, limit: Int = 4): List<String> {
@@ -116,8 +125,18 @@ object AppFit {
         else -> 2
     }
 
+    /** Ступень каждого кандидата, один раз на сервер (раньше селектор сортировки считал её на каждом сравнении, а вызывающий ещё три раза). */
+    fun tiers(list: List<Candidate>, primary: Set<String>, others: Set<String>, measuredOf: (Candidate) -> String?, blocked: (String?) -> Boolean, vetoed: (Candidate) -> Boolean = { false }): IntArray =
+        IntArray(list.size) { i -> tier(list[i], primary, others, measuredOf(list[i]), blocked, vetoed) }
+
+    /** Сортировка по готовым ступеням; порядок внутри ступени сохраняется (сортировка устойчивая). */
+    fun arrangeByTier(list: List<Candidate>, tiers: IntArray): List<Candidate> {
+        require(tiers.size == list.size) { "ступеней ${tiers.size}, кандидатов ${list.size}" }
+        return list.indices.sortedBy { tiers[it] }.map { list[it] }
+    }
+
     fun arrange(list: List<Candidate>, primary: Set<String>, others: Set<String>, measuredOf: (Candidate) -> String?, blocked: (String?) -> Boolean, vetoed: (Candidate) -> Boolean = { false }): List<Candidate> =
-        list.sortedBy { tier(it, primary, others, measuredOf(it), blocked, vetoed) }
+        arrangeByTier(list, tiers(list, primary, others, measuredOf, blocked, vetoed))
 }
 
 /** Цели без серверов не перебираются глубоко при каждом прогоне: после полного провала пауза. */

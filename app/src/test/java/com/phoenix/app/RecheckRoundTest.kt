@@ -50,4 +50,12 @@ class RecheckRoundTest {
         assertFalse(f.exists())
         assertNull(RecheckRound.load(f))
     }
+
+    /** Журнал 29.11 21:01:21: две строки «продолжаю круг» за секунду — это круги белых и чёрных списков; режим теперь в строке. */
+    @Test fun resumeLineNamesTheMode() {
+        val r = RecheckRound.Round(t0, "wifi", setOf("a1", "b2", "c3"))
+        val fmt = { _: Long -> "29.11 20:40" }
+        assertEquals("RECHECK: продолжаю круг «Белые списки» от 29.11 20:40, уже проверено 3", RecheckRound.resumeLine(Mode.WHITELIST, r, fmt))
+        assertEquals("RECHECK: продолжаю круг «Чёрные списки» от 29.11 20:40, уже проверено 3", RecheckRound.resumeLine(Mode.BLACKLIST, r, fmt))
+    }
 }

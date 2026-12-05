@@ -54,6 +54,8 @@ object SettingsKeys {
         "log_size" to 'i',
         "facts_ticker" to 'b',
         "geo_rules_url" to 's',
+        // версия обновлений: «release» или «debug» (только full)
+        "update_channel" to 's',
     )
 
     /** Н7: списки «по одному в строке» (страны, приложения): в копии это отдельные секции «lists:<ключ>», а не «ключ=значение». */
@@ -79,11 +81,15 @@ object SettingsKeys {
         "vpn_restart_times" to "служебный счётчик перезапусков VPN", "kill_ts" to "служебная отметка: плашка «система убила процесс»",
         "kill_ack" to "служебная отметка: плашка «система убила процесс»", "kill_code" to "служебная отметка: плашка «система убила процесс»",
         "xray_key_b64" to "ключ установки: в копию не кладём ни при каких условиях", "exit_seen_ts" to "служебная отметка журнала завершений процесса",
-        "update_tag" to "служебное: обновление", "update_url" to "служебное: обновление", "vpn_wanted" to "служебная отметка: был ли VPN включён",
+        "update_variants_both" to "служебное: обновление", "update_tag" to "служебное: обновление", "update_url" to "служебное: обновление", "vpn_wanted" to "служебная отметка: был ли VPN включён",
     )
 
     /** Принимать ли значение настройки из копии (копия — внешний файл). Ссылка на правила регионов — только https:// или пустая. */
-    fun importValueOk(key: String, value: String): Boolean = if (key == "geo_rules_url") value.isEmpty() || value.startsWith("https://") else true
+    fun importValueOk(key: String, value: String): Boolean = when (key) {
+        "geo_rules_url" -> value.isEmpty() || value.startsWith("https://")
+        "update_channel" -> value == "release" || value == "debug"
+        else -> true
+    }
 
     /** Человеческие названия режимных настроек (для списка «что переопределено»). */
     val LABELS: Map<String, String> = mapOf(

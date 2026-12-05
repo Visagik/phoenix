@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -114,7 +116,35 @@ private fun Sidebar(page: Page, onPage: (Page) -> Unit, engine: Engine) {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             LinearProgressIndicator(Modifier.fillMaxWidth())
         }
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(onClick = { engine.requestQuit() }, modifier = Modifier.fillMaxWidth()) { Text("Выйти из Phoenix") }
     }
+}
+
+/** Первое закрытие окна крестиком: свернуть в трей или выйти (с запоминанием выбора). */
+@Composable
+internal fun CloseChoiceDialog(onTray: (Boolean) -> Unit, onQuit: (Boolean) -> Unit, onCancel: () -> Unit) {
+    var keep by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Свернуть в трей или выйти?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("В трее Phoenix продолжит работать. Если значка в панели не видно (на KDE Plasma он может не показываться), вернуть окно можно, запустив phoenix ещё раз.")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(keep, { keep = it })
+                    Text("Запомнить выбор (его можно изменить в «Настройках»)")
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onTray(keep) }) { Text("Свернуть в трей") } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onCancel) { Text("Отмена") }
+                TextButton(onClick = { onQuit(keep) }) { Text("Выйти") }
+            }
+        },
+    )
 }
 
 @Composable
@@ -175,7 +205,7 @@ private fun HomePage(engine: Engine) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Серверы", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    if (snap.servers.isEmpty()) "Список пуст — соберите конфиги." else "В списке ${snap.servers.size}, отвечают $aliveCount",
+                    if (snap.servers.isEmpty()) "Список пуст — соберите конфиги." else "В списке ${snap.servers.size}, проверено ${snap.servers.count { it.alive != null }}, отвечают $aliveCount",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

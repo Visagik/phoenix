@@ -18,7 +18,8 @@ object ExitLog {
             for (e in list.sortedBy { it.timestamp }) {
                 if (!ExitReasons.notable(e.reason)) continue
                 if (KillBanner.systemKill(e.reason)) prefs.edit().putLong("kill_ts", e.timestamp).putInt("kill_code", e.reason).apply()
-                st.log(ExitReasons.line(e.reason, e.description.orEmpty(), e.importance, e.rss))
+                DayStats.onExit()
+                st.log(ExitReasons.line(e.reason, e.description.orEmpty(), e.importance, e.rss, try { e.processStateSummary } catch (_: Throwable) { null }, withState = true))
                 // ANR: системная трасса показывает, что делал главный поток и кого ждал
                 if (e.reason == 6) try {
                     e.traceInputStream?.use { ins -> st.log("ANR: " + ExitReasons.anrSummary(ins.bufferedReader(Charsets.UTF_8).let { r -> val b = CharArray(60_000); val n = r.read(b); if (n > 0) String(b, 0, n) else "" })) }

@@ -180,7 +180,7 @@ internal suspend fun PhoenixVpnService.checkHealth(force: Boolean = false) {
         checkHealth(force = true)
         return
     }
-    storage.log("HEALTH: от первой неудачи до решения ${((System.currentTimeMillis() - outage.since).coerceAtLeast(0L)) / 1000} с")
+    storage.log("HEALTH: от первой неудачи до решения ${((System.currentTimeMillis() - outage.since).coerceAtLeast(0L)) / 1000} с" + SwitchTiming.episodeText(outage.since, outage.fails))
     val kindNone = NetInfo.kind(this) == NetInfo.Kind.NONE
     val modeHeld = ModeHold.active(settings.manualModeAt, settings.manualModeNet, System.currentTimeMillis(), NetInfo.label(this))
     // решение принимает HealthDecision.decide (порядок условий проверяется тестами); дорогой прямой замер запрашивается им только когда нужен

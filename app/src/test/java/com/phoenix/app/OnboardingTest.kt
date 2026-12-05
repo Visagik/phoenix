@@ -75,4 +75,21 @@ class OnboardingTest {
     @Test fun userWhoPassedVersionOneSeesUsageAndTipsWhenAccessMissing() {
         assertEquals(listOf(Step.USAGE, Step.TIPS), Onboarding.steps(1, env(vpn = true, notif = true, battery = true, exact = true, servers = true, usage = false)))
     }
+
+    @Test fun channelCardIsTheOnlyNewStepForThoseWhoPassedVersionTwo() {
+        assertEquals(listOf(Step.CHANNEL), Onboarding.steps(2, Onboarding.Env(true, true, true, true, true, true, false, false, true, usageGranted = true, lite = false, channelChosen = false)))
+    }
+
+    @Test fun channelCardIsNotShownInLiteOrOnceChosen() {
+        assertEquals(emptyList<Step>(), Onboarding.steps(2, Onboarding.Env(true, true, true, true, true, true, false, false, true, usageGranted = true, lite = true, channelChosen = false)))
+        assertEquals(emptyList<Step>(), Onboarding.steps(2, Onboarding.Env(true, true, true, true, true, true, false, false, true, usageGranted = true, lite = false, channelChosen = true)))
+        assertTrue(Onboarding.satisfied(Step.CHANNEL, Onboarding.Env(false, false, false, false, false, false, false, false, false, lite = true, channelChosen = false)))
+        assertTrue(!Onboarding.satisfied(Step.CHANNEL, Onboarding.Env(false, false, false, false, false, false, false, false, false, lite = false, channelChosen = false)))
+    }
+
+    @Test fun channelCardComesBeforeTips() {
+        val s = Onboarding.steps(0, Onboarding.Env(false, true, false, false, true, false, false, false, false, channelChosen = false))
+        assertEquals(listOf(Step.TIPS), s.takeLast(1))
+        assertEquals(Step.CHANNEL, s[s.size - 2])
+    }
 }

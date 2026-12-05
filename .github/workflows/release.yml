@@ -2,7 +2,7 @@ name: release
 # Выпуск одной командой:  git tag v<версия> && git push --tags
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', '!v*-lite']
 permissions:
   contents: write
 jobs:

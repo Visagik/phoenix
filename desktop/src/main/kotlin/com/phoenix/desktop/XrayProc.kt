@@ -45,6 +45,7 @@ object ConfigInject {
 class XrayProc(private val bin: File, private val config: String) {
     private var process: Process? = null
     private var cfgFile: File? = null
+    private var pidFile: File? = null
     private val tail = ConcurrentLinkedDeque<String>()
 
     val isRunning: Boolean get() = process?.isAlive == true
@@ -73,6 +74,13 @@ class XrayProc(private val bin: File, private val config: String) {
             return false
         }
         process = p
+        // файл pid рядом с конфигом: если Phoenix убьют, следующий запуск найдёт и остановит это ядро (см. Orphans)
+        try {
+            val pf = File(f.path.removeSuffix(".json") + ".pid")
+            pf.writeText(OrphanPlan.format(ProcessHandle.current().pid(), p.pid(), try { bin.canonicalPath } catch (_: Exception) { bin.absolutePath }))
+            pidFile = pf
+        } catch (_: Exception) {
+        }
         val reader = Thread {
             try {
                 p.inputStream.bufferedReader().forEachLine { line ->
@@ -99,7 +107,7 @@ class XrayProc(private val bin: File, private val config: String) {
         process?.let { p ->
             p.destroy()
             try {
-                if (!p.waitFor(1500, java.util.concurrent.TimeUnit.MILLISECONDS)) p.destroyForcibly()
+                if (!p.waitFor(3000, java.util.concurrent.TimeUnit.MILLISECONDS)) p.destroyForcibly()
             } catch (_: InterruptedException) {
                 p.destroyForcibly()
             }
@@ -111,12 +119,19 @@ class XrayProc(private val bin: File, private val config: String) {
     private fun cleanup() {
         cfgFile?.delete()
         cfgFile = null
+        pidFile?.delete()
+        pidFile = null
     }
 
     companion object {
-        /** Удаляет остатки конфигов от прошлых запусков (если приложение закрыли аварийно). */
+        /**
+         * Удаляет остатки конфигов от прошлых запусков (если приложение закрыли аварийно). Конфиг, рядом с которым остался файл pid живого
+         * хозяина (параллельный `--collect`), не трогаем: к этому моменту [Orphans.sweep] уже убрал файлы pid мёртвых хозяев.
+         */
         fun sweepRunDir() {
-            Paths.runDir.listFiles()?.forEach { if (it.name.startsWith("xray-")) it.delete() }
+            Paths.runDir.listFiles()?.forEach {
+                if (it.name.startsWith("xray-") && it.name.endsWith(".json") && !File(it.path.removeSuffix(".json") + ".pid").exists()) it.delete()
+            }
         }
     }
 }

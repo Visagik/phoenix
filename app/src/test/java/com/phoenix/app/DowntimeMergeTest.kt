@@ -50,4 +50,21 @@ class DowntimeMergeTest {
         assertTrue(f.exists())
         assertEquals("перерывов 1, всего 0 мин 10 с, самый долгий 10 с (смена режима 1)", s.summary("2026-11-28"))
     }
+
+    @Test fun leftoverAbsorbingFileIsNotMergedAgain() {
+        val d = dir()
+        val main = File(d, "downtime.tsv"); val old = File(d, "bl.tsv")
+        main.writeText("2026-11-28\tMODE\t1\t10\t10\n")
+        old.writeText("2026-11-28\tMODE\t1\t30\t30\n")
+        val s = DowntimeStats(main)
+        s.absorb(listOf(old))
+        assertFalse(old.exists()); assertFalse(File(old.path + DowntimeStats.ABSORBING).exists())
+        val total = s.summary("2026-11-28")
+        assertEquals("перерывов 2, всего 0 мин 40 с, самый долгий 30 с (смена режима 2)", total)
+        // удаление не удалось: «*.absorbing» остался от прошлого раза — повторно его не сливаем, а убираем
+        File(old.path + DowntimeStats.ABSORBING).writeText("2026-11-28\tMODE\t1\t30\t30\n")
+        s.absorb(listOf(old)); s.absorb(listOf(old))
+        assertEquals(total, s.summary("2026-11-28"))
+        assertFalse(File(old.path + DowntimeStats.ABSORBING).exists())
+    }
 }

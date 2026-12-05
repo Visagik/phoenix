@@ -56,12 +56,17 @@ class Collector(
 
     /** @param trigger кто запустил (alarm / worker / manual / catch-up) — попадает в журнал для диагностики */
     suspend fun run(trigger: String = "manual"): Outcome {
+        val opN = OpTracker.begin(OpTracker.COLLECT)
+        try { return runInner(trigger, opN) } finally { OpTracker.end(opN) }
+    }
+
+    private suspend fun runInner(trigger: String, opN: Int): Outcome {
         // ручной сбор ждёт идущий плановый (его отменил REPLACE, но блокирующий ввод-вывод ещё держит замок); плановый при занятости пропускается
         val got = if (trigger == "manual") kotlinx.coroutines.withTimeoutOrNull(MANUAL_WAIT_MS) { lock.lock(); true } == true else lock.tryLock()
         if (!got) return Outcome(true, "Сборка уже выполняется", skipped = true)
         RunState.running.value = true
         return try {
-            withContext(Dispatchers.IO) { pipeline(trigger) }
+            withContext(Dispatchers.IO) { pipeline(trigger, opN) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -83,14 +88,15 @@ class Collector(
         File(storage.dateDir(today), Storage.REPORT_NAME).writeTextAtomic(LogMask.apply(ReportBuilder.render(draft)))
     }
 
-    private suspend fun pipeline(trigger: String): Outcome {
+    private suspend fun pipeline(trigger: String, opN: Int): Outcome {
         val started = System.currentTimeMillis()
+        val cpuStart = android.os.Process.getElapsedCpuTime()
         val todayDate = todayProvider()
         val today = todayDate.toString()
         val draft = ReportDraft(OffsetDateTime.now())
         draft.notes += "режим: ${storage.mode.title}"
         draft.notes += "запуск: $trigger"
-        storage.log("START: сборка [$trigger]")
+        storage.log("START: сборка" + (if (opN > 0) " #$opN" else "") + " [$trigger]")
 
         fun fail(reason: String): Outcome {
             draft.failure = reason
@@ -453,7 +459,7 @@ class Collector(
         storage.cleanupOld()
 
         val summary = "Готово: источников $okCount/${urls.size}, конфигов ${top.size}, с метками ${geo.enriched}"
-        storage.log("DONE: $summary")
+        storage.log("${OpTracker.tag("DONE", opN)}: $summary" + CpuUsage.suffix(android.os.Process.getElapsedCpuTime() - cpuStart, System.currentTimeMillis() - started))
         NetHooks.mem("сбор: конец")
         progress(summary)
         return Outcome(true, summary)

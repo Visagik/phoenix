@@ -8,8 +8,10 @@ W="${WORK:-/tmp/phoenix-desktop-kt}"
 rm -rf "$W"; mkdir -p "$W/src" "$W/out" "$W/data" "$W/ui"
 for f in $(cat "$R/tools/kt-harness/pure.txt"); do cp "$R/app/src/main/java/com/phoenix/app/$f" "$W/src/"; done
 cp "$D/src/main/kotlin/android/content/Context.kt" "$W/src/"
+# заглушки Build / BuildConfig / RequiresApi из стенда: общие файлы зовут android.os.Build, BuildConfig.LITE, @RequiresApi
+for f in StubsBuild.kt StubsBuildConfig.kt StubsAnnotation.kt; do cp "$R/tools/kt-harness/$f" "$W/src/"; done
 for f in "$D"/src/main/kotlin/com/phoenix/desktop/*.kt; do
-  case "$(basename "$f")" in Main.kt|Ui*.kt) cp "$f" "$W/ui/";; *) cp "$f" "$W/src/";; esac
+  case "$(basename "$f")" in Main.kt|Ui*.kt|DbusActive.kt|PortalFileChooser.kt) cp "$f" "$W/ui/";; *) cp "$f" "$W/src/";; esac
 done
 cp "$D"/src/test/kotlin/com/phoenix/desktop/*.kt "$W/src/" 2>/dev/null
 cp "$R/tools/kt-harness/JunitStubs.kt" "$W/src/"

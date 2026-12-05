@@ -65,15 +65,23 @@ class DowntimeStats(private val file: File) {
      * складываются, «самый долгий» — максимум. Битые строки пропускаются. Слитые файлы удаляются (повторный запуск ничего не меняет).
      */
     @Synchronized fun absorb(others: List<File>) {
-        val old = others.filter { it.exists() && it.absoluteFile != file.absoluteFile }
+        val cand = others.filter { it.absoluteFile != file.absoluteFile }
+        // файл «*.absorbing» от прошлого раза в итог, как правило, уже слит (не удалился после слияния): повторно не сливаем, только убираем. Если процесс погиб между переименованием и записью итога, эти секунды простоев потеряются — для справочной статистики допустимо
+        for (f in cand) { val left = File(f.path + ABSORBING); if (left.exists()) try { left.delete() } catch (_: Exception) { } }
+        val old = cand.filter { it.exists() }
         if (old.isEmpty()) return
+        // сначала переименовываем: если удалить после слияния не получится, файл не сольётся второй раз (его имя уже другое)
+        val taken = old.map { f ->
+            val renamed = File(f.path + ABSORBING)
+            if (try { f.renameTo(renamed) } catch (_: Exception) { false }) renamed else f
+        }
         val rows = load()
-        for (f in old) for (r in load(f)) {
+        for (f in taken) for (r in load(f)) {
             val i = rows.indexOfFirst { it.day == r.day && it.kind == r.kind }
             if (i >= 0) { val c = rows[i]; rows[i] = c.copy(count = c.count + r.count, total = c.total + r.total, max = maxOf(c.max, r.max)) } else rows += r
         }
         write(rows)
-        for (f in old) try { f.delete() } catch (_: Exception) { }
+        for (f in taken) try { f.delete() } catch (_: Exception) { }
     }
 
     /** @return false, если перерыв слишком длинный, чтобы его считать (скорее всего, интернета не было вообще) */
@@ -113,6 +121,7 @@ class DowntimeStats(private val file: File) {
         fun of(file: File): DowntimeStats = cache.getOrPut(file.absolutePath) { DowntimeStats(file) }
 
         /** Общий счётчик перерывов (один на оба режима): при первом обращении сливает прежние файлы режимов [legacy]. */
+        const val ABSORBING = ".absorbing"
         fun shared(file: File, legacy: List<File>): DowntimeStats = of(file).also { it.absorb(legacy) }
     }
 }

@@ -872,7 +872,7 @@ DNS	DNS
 Сохранено: {}	Guardado: {}
 Отчёт сохранён: {}	Informe guardado: {}
 Загрузки/Phoenix	Descargas/Phoenix
-Лёгкий режим (сборка Lite): отключены белые списки, цели, обновления	Modo ligero (versión Lite): sin listas blancas, objetivos ni actualizaciones
+Лёгкий режим (сборка Lite): отключены белые списки и цели	Modo ligero (versión Lite): sin listas blancas ni objetivos
 Показано {} из {}. Показать все	Se muestran {} de {}. Mostrar todo
 Перепроверка серверов идёт службой на переднем плане, а при отказе системы — частями и продолжает круг с того же места.	La reverificación de servidores se ejecuta como servicio en primer plano; si el sistema lo rechaza, va por partes y retoma la ronda donde quedó.
 Возврат к привычному режиму сети — по одному замеру; «Не работает» при свежем замере другого режима меняет режим, а не ищет сервер.	Volver al modo habitual de la red requiere una sola medición; «No funciona» con una medición reciente de otro modo cambia el modo en lugar de buscar servidor.
@@ -886,3 +886,17 @@ DNS	DNS
 Если за 60 запусков ядра ни один сервер не ответил, проверка останавливается: дальше впустую.	Si tras 60 arranques del núcleo ningún servidor ha respondido, la comprobación se detiene: seguir sería en vano.
 Источники, которые два сбора подряд отвечают 404 или 410, убираются сами; кнопка «Вернуть» остаётся. Добавлены новые адреса для белых списков.	Las fuentes que responden 404 o 410 en dos recolecciones seguidas se quitan solas; el botón «Restaurar» sigue disponible. Se añadieron direcciones nuevas para listas blancas.
 Если связь вернулась посреди сбора, источники получают ещё одну попытку через VPN.	Si la conexión vuelve a mitad de una recolección, las fuentes tienen un intento más a través de la VPN.
+Какую версию получать?	¿Qué versión quieres recibir?
+Для тестировщиков	Para probadores
+рекомендуется	recomendada
+Для тех, кто просто пользуется. Работает быстрее, занимает меньше места, обновляется только проверенными выпусками. Журнал для помощи разработчику в ней тоже есть.	Para quien solo usa la app. Va más rápido, ocupa menos espacio y se actualiza solo con versiones verificadas. También tiene registro para ayudar al desarrollador.
+Для тех, кто помогает разработке: проверяет приложение в тяжёлых условиях и присылает журналы. Работает медленнее, зато журнал подробнее. Большинство ошибок видно и в обычной, эта — для проверок на прочность.	Para quien ayuda al desarrollo: prueba la app en condiciones duras y envía registros. Va más lento, pero el registro es más detallado. La mayoría de los errores se ven también en la normal; esta es para pruebas de esfuerzo.
+Выбор начнёт действовать со следующего обновления. Изменить можно в «Ещё → Обновления».	La elección se aplicará con la próxima actualización. Puedes cambiarla en «Más → Actualizaciones».
+Выбор начнёт действовать со следующего обновления.	La elección se aplicará con la próxima actualización.
+Доступна версия {} в выбранном варианте («{}»)	Hay disponible la versión {} en la variante elegida («{}»)
+Можно выбрать версию для обновлений: «Обычная» или «Для тестировщиков». Выбор предлагается после обновления и меняется в «Ещё → Обновления» (только в полной версии).	Puedes elegir qué versión recibe actualizaciones: Normal o Para probadores. Se ofrece tras actualizar y se cambia en «Más → Actualizaciones» (solo en la versión completa).
+Облегчённая версия для старых телефонов теперь тоже обновляется: есть страница «Обновления» и проверка раз в сутки.	La versión ligera para teléfonos antiguos ahora también se actualiza: hay una página «Actualizaciones» y una comprobación diaria.
+Смена сервера не зависает на долгой подготовке при тысячах серверов, а если VPN выключают, начатая смена прерывается.	El cambio de servidor ya no se queda colgado en una preparación larga con miles de servidores, y si se apaga la VPN, el cambio en curso se interrumpe.
+Журнал стал подробнее, а батарея расходуется не больше: видно, почему отключился VPN и что делало приложение в фоне.	El registro es más detallado sin gastar más batería: muestra por qué se desconectó la VPN y qué hacía la app en segundo plano.
+«Обновления» понимают смену ключа подписи и подсказывают, что делать.	Las actualizaciones entienden un cambio de clave de firma y te dicen qué hacer.
+Обновления проверяются раз в сутки, а скачанный файл сверяется с контрольной суммой из релиза.	Las actualizaciones se comprueban una vez al día y el archivo descargado se verifica con la suma de comprobación de la versión.

@@ -6,7 +6,7 @@ package com.phoenix.app
  */
 object Onboarding {
     /** Номер последней версии набора шагов; при добавлении шага увеличить и задать ему since = новое число. */
-    const val VERSION = 2
+    const val VERSION = 3
 
     enum class Step(val since: Int) {
         WELCOME(1),
@@ -18,6 +18,8 @@ object Onboarding {
         /** «Доступ к данным об использовании»: без него не работает переключение сервера при открытии приложения. */
         USAGE(2),
         SERVERS(1),
+        /** «Какую версию получать?»: обычная или для тестировщиков. Только full; пройден, когда вариант выбран. Для тех, кто прошёл версию 2, это единственный новый шаг. */
+        CHANNEL(3),
         /** Финальная карточка: «свой сервер для приложений» и раздел «Фишки». Для тех, кто прошёл версию 1, это единственный новый шаг. */
         TIPS(2),
     }
@@ -33,6 +35,10 @@ object Onboarding {
         val autostartConfirmed: Boolean,
         val hasServers: Boolean,
         val usageGranted: Boolean = true,
+        /** Сборка Lite: выбора версии нет. */
+        val lite: Boolean = false,
+        /** Вариант версии для обновлений уже выбран (`AppSettings.updateChannel != null`). */
+        val channelChosen: Boolean = true,
     )
 
     /** Шаг уже не нужен: право выдано, шаг не относится к этому телефону или серверы уже есть. «Приветствие» не выполняется никогда. */
@@ -45,6 +51,7 @@ object Onboarding {
         Step.AUTOSTART -> !env.autostartRelevant || env.autostartConfirmed
         Step.USAGE -> env.usageGranted
         Step.SERVERS -> env.hasServers
+        Step.CHANNEL -> env.lite || env.channelChosen
         Step.TIPS -> false
     }
 

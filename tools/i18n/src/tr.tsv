@@ -872,7 +872,7 @@ DNS	DNS
 Сохранено: {}	Kaydedildi: {}
 Отчёт сохранён: {}	Rapor kaydedildi: {}
 Загрузки/Phoenix	İndirilenler/Phoenix
-Лёгкий режим (сборка Lite): отключены белые списки, цели, обновления	Hafif mod (Lite sürümü): beyaz listeler, hedefler ve güncellemeler kapalı
+Лёгкий режим (сборка Lite): отключены белые списки и цели	Hafif mod (Lite sürümü): beyaz listeler ve hedefler kapalı
 Показано {} из {}. Показать все	{} / {} gösteriliyor. Tümünü göster
 Перепроверка серверов идёт службой на переднем плане, а при отказе системы — частями и продолжает круг с того же места.	Sunucu yeniden kontrolü ön plan hizmeti olarak çalışır; sistem izin vermezse parçalar halinde ilerler ve turu kaldığı yerden sürdürür.
 Возврат к привычному режиму сети — по одному замеру; «Не работает» при свежем замере другого режима меняет режим, а не ищет сервер.	Ağın alışılmış moduna dönmek tek ölçümle olur; başka bir modun yeni ölçümü varken «Çalışmıyor» sunucu aramak yerine modu değiştirir.
@@ -886,3 +886,17 @@ DNS	DNS
 Если за 60 запусков ядра ни один сервер не ответил, проверка останавливается: дальше впустую.	60 çekirdek başlatmasından sonra hiçbir sunucu yanıt vermediyse kontrol durur: devamı boşuna olur.
 Источники, которые два сбора подряд отвечают 404 или 410, убираются сами; кнопка «Вернуть» остаётся. Добавлены новые адреса для белых списков.	Art arda iki toplamada 404 veya 410 yanıtı veren kaynaklar kendiliğinden kaldırılır; «Geri al» düğmesi durur. Beyaz listeler için yeni adresler eklendi.
 Если связь вернулась посреди сбора, источники получают ещё одну попытку через VPN.	Toplama sırasında bağlantı geri gelirse kaynaklar VPN üzerinden bir deneme daha alır.
+Какую версию получать?	Hangi sürümü almak istersiniz?
+Для тестировщиков	Test edenler için
+рекомендуется	önerilir
+Для тех, кто просто пользуется. Работает быстрее, занимает меньше места, обновляется только проверенными выпусками. Журнал для помощи разработчику в ней тоже есть.	Uygulamayı sadece kullananlar için. Daha hızlı çalışır, daha az yer kaplar, yalnızca doğrulanmış sürümlerle güncellenir. Geliştiriciye yardım için günlük de tutar.
+Для тех, кто помогает разработке: проверяет приложение в тяжёлых условиях и присылает журналы. Работает медленнее, зато журнал подробнее. Большинство ошибок видно и в обычной, эта — для проверок на прочность.	Geliştirmeye yardım edenler için: uygulamayı zor koşullarda dener ve günlük gönderir. Daha yavaştır ama günlük daha ayrıntılıdır. Hataların çoğu normal sürümde de görünür; bu, dayanıklılık testleri içindir.
+Выбор начнёт действовать со следующего обновления. Изменить можно в «Ещё → Обновления».	Seçim bir sonraki güncellemeyle geçerli olur. «Daha fazla → Güncellemeler» bölümünden değiştirebilirsiniz.
+Выбор начнёт действовать со следующего обновления.	Seçim bir sonraki güncellemeyle geçerli olur.
+Доступна версия {} в выбранном варианте («{}»)	{} sürümü seçilen varyantta mevcut («{}»)
+Можно выбрать версию для обновлений: «Обычная» или «Для тестировщиков». Выбор предлагается после обновления и меняется в «Ещё → Обновления» (только в полной версии).	Güncellemeler için sürümü seçebilirsiniz: Normal veya Test edenler için. Seçim güncellemeden sonra sunulur ve «Daha fazla → Güncellemeler» bölümünden değiştirilir (yalnızca tam sürüm).
+Облегчённая версия для старых телефонов теперь тоже обновляется: есть страница «Обновления» и проверка раз в сутки.	Eski telefonlar için hafif sürüm de artık güncelleniyor: «Güncellemeler» sayfası ve günlük kontrol var.
+Смена сервера не зависает на долгой подготовке при тысячах серверов, а если VPN выключают, начатая смена прерывается.	Sunucu değiştirme, binlerce sunucuda uzun hazırlıkta takılmaz; VPN kapatılırsa başlamış değişim durdurulur.
+Журнал стал подробнее, а батарея расходуется не больше: видно, почему отключился VPN и что делало приложение в фоне.	Günlük, ek pil harcamadan daha ayrıntılı: VPN'in neden kesildiği ve uygulamanın arka planda ne yaptığı görünür.
+«Обновления» понимают смену ключа подписи и подсказывают, что делать.	Güncellemeler imza anahtarı değişikliğini anlar ve ne yapmanız gerektiğini söyler.
+Обновления проверяются раз в сутки, а скачанный файл сверяется с контрольной суммой из релиза.	Güncellemeler günde bir kez kontrol edilir ve indirilen dosya sürümdeki sağlama toplamıyla doğrulanır.

@@ -24,6 +24,12 @@ object ModeDetector {
         get() = offlineFact.value
         set(v) { offlineFact.value = v }
 
+    /** Когда и в какой сети последний замер открыл хотя бы один российский адрес: отличает «нет интернета» от «закрыты зарубежные адреса». */
+    @Volatile var lastRuOkAt = 0L
+        private set
+    @Volatile var lastRuNet = ""
+        private set
+
     /** Последний результат определения и когда он получен (для отсрочки перебора, пока смена режима не подтвердилась). */
     private val lastTypeFact = EpochFact<BlockType?>(null)
     private val lastTypeAtFact = EpochFact(0L)
@@ -203,6 +209,7 @@ object ModeDetector {
     fun run(context: Context, need: Int = ModeDecider.NEED_IN_ROW, ignoreHold: Boolean = false): Outcome {
         // Lite: режим всегда «Чёрные списки», определение не запускается (нет замеров и строк DETECT)
         if (LiteProfile.ON) return Outcome(BlockType.UNKNOWN, ProbeCounts(0, 0, 0, 0), null, "Lite: режим фиксирован")
+        val startNet = NetInfo.label(context) // сеть к началу замера: к записи она могла смениться
         val my = runSeq.incrementAndGet()
         val settings = AppSettings(context)
         val storage = Storage(context)
@@ -236,6 +243,7 @@ object ModeDetector {
             if (muteDetect.shouldLog("detect-wobble", text, nowMs)) storage.log("DETECT: $text (зарубежных ${counts.foreignOk}/${counts.foreignTotal}, российских ${counts.ruOk}/${counts.ruTotal})")
             return Outcome(BlockType.UNKNOWN, counts, null, text)
         }
+        if (counts.ruOk > 0) { lastRuOkAt = System.currentTimeMillis(); lastRuNet = NetInfo.label(context) }
         offlineAt = if (type == BlockType.OFFLINE) System.currentTimeMillis() else 0L
         lastType = type
         lastTypeAt = System.currentTimeMillis()
@@ -260,6 +268,7 @@ object ModeDetector {
             // при ручном выборе голоса копятся, но режим меняется, только если определение упорно (4 подряд) спорит с выбором
             if (target != null && (!held || ModeHold.overridden(vote.count))) {
                 if (held) settings.manualModeAt = 0L
+                ModeReason.note(ModeReason.MEASURE, System.currentTimeMillis())
                 Mode.write(context.applicationContext.filesDir, target)
                 switched = target
             }
@@ -279,7 +288,7 @@ object ModeDetector {
         // та же строка подряд — не чаще раза в 30 минут (смена режима или сети меняет текст и пишется сразу)
         // какие российские адреса не открылись и почему (в строке на экране этого нет): для разбора «российских 3 из 4» (Д1)
         val ruFail = measured.failedWithWhy(BlockDetector.RUSSIAN).takeIf { it.isNotEmpty() && counts.ruOk < counts.ruTotal }?.let { "; не открылись: $it" } ?: ""
-        if (muteDetect.shouldLog("detect", text, System.currentTimeMillis())) Storage(context).log("DETECT: $text$ruFail")
+        if (muteDetect.shouldLog("detect", text, System.currentTimeMillis())) Storage(context).log("DETECT: $text$ruFail" + SwitchTiming.netShiftNote(startNet, NetInfo.label(context)))
         return Outcome(type, counts, switched, text)
     }
 }

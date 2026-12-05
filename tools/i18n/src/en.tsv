@@ -872,7 +872,7 @@ DNS	DNS
 Сохранено: {}	Saved: {}
 Отчёт сохранён: {}	Report saved: {}
 Загрузки/Phoenix	Downloads/Phoenix
-Лёгкий режим (сборка Lite): отключены белые списки, цели, обновления	Lite mode (Lite build): whitelists, targets and updates are off
+Лёгкий режим (сборка Lite): отключены белые списки и цели	Lite mode (Lite build): whitelists and targets are off
 Показано {} из {}. Показать все	Showing {} of {}. Show all
 Перепроверка серверов идёт службой на переднем плане, а при отказе системы — частями и продолжает круг с того же места.	Server re-checking runs as a foreground service; if the system refuses, it runs in parts and resumes the round where it stopped.
 Возврат к привычному режиму сети — по одному замеру; «Не работает» при свежем замере другого режима меняет режим, а не ищет сервер.	Returning to a network's usual mode takes one measurement; "Not working" with a fresh measurement of another mode changes the mode instead of searching for a server.
@@ -886,3 +886,17 @@ DNS	DNS
 Если за 60 запусков ядра ни один сервер не ответил, проверка останавливается: дальше впустую.	If after 60 core launches no server has answered, the check stops: going on would be pointless.
 Источники, которые два сбора подряд отвечают 404 или 410, убираются сами; кнопка «Вернуть» остаётся. Добавлены новые адреса для белых списков.	Sources that answer 404 or 410 on two collections in a row are removed automatically; the «Restore» button stays. New addresses added for whitelists.
 Если связь вернулась посреди сбора, источники получают ещё одну попытку через VPN.	If the connection comes back in the middle of a collection, sources get one more attempt through the VPN.
+Какую версию получать?	Which version to get?
+Для тестировщиков	For testers
+рекомендуется	recommended
+Для тех, кто просто пользуется. Работает быстрее, занимает меньше места, обновляется только проверенными выпусками. Журнал для помощи разработчику в ней тоже есть.	For those who just use the app. Faster, takes less space, updates only with verified releases. It also keeps a log to help the developer.
+Для тех, кто помогает разработке: проверяет приложение в тяжёлых условиях и присылает журналы. Работает медленнее, зато журнал подробнее. Большинство ошибок видно и в обычной, эта — для проверок на прочность.	For those who help development: tests the app under heavy conditions and sends logs. Slower, but the log is more detailed. Most errors show up in the standard version too; this one is for stress tests.
+Выбор начнёт действовать со следующего обновления. Изменить можно в «Ещё → Обновления».	The choice takes effect with the next update. You can change it in More → Updates.
+Выбор начнёт действовать со следующего обновления.	The choice takes effect with the next update.
+Доступна версия {} в выбранном варианте («{}»)	Version {} is available in the chosen variant (“{}”)
+Можно выбрать версию для обновлений: «Обычная» или «Для тестировщиков». Выбор предлагается после обновления и меняется в «Ещё → Обновления» (только в полной версии).	You can choose which version gets updates: Standard or For testers. The choice is offered after the update and can be changed in More → Updates (full version only).
+Облегчённая версия для старых телефонов теперь тоже обновляется: есть страница «Обновления» и проверка раз в сутки.	The lite version for older phones now updates too: there is an Updates page and a daily check.
+Смена сервера не зависает на долгой подготовке при тысячах серверов, а если VPN выключают, начатая смена прерывается.	Server switching no longer hangs on a long preparation with thousands of servers, and a switch in progress is aborted if the VPN is turned off.
+Журнал стал подробнее, а батарея расходуется не больше: видно, почему отключился VPN и что делало приложение в фоне.	The log is more detailed without extra battery use: it shows why the VPN disconnected and what the app was doing in the background.
+«Обновления» понимают смену ключа подписи и подсказывают, что делать.	Updates understand a change of signing key and tell you what to do.
+Обновления проверяются раз в сутки, а скачанный файл сверяется с контрольной суммой из релиза.	Updates are checked once a day, and the downloaded file is verified against the checksum from the release.

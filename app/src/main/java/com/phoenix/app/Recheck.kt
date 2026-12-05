@@ -1,9 +1,5 @@
 package com.phoenix.app
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
@@ -17,55 +13,8 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
-
-/** Состояние полной перепроверки для интерфейса. */
-object RecheckState {
-    val running = MutableStateFlow(false)
-    val progress = MutableStateFlow("")
-
-    /** Подробности хода: пусто, пока перепроверка не идёт или ещё не проверен ни один сервер. */
-    val detail = MutableStateFlow<RecheckDetail?>(null)
-
-    /** Последний запуск остановился по времени, не дойдя до конца круга (не из-за ошибки и не вами): стоит продолжить. */
-    @Volatile var roundOpen = false
-}
-
-/**
- * Откуда брать серверы, когда нужно найти рабочий. Берутся ВСЕ конфиги режима: пометка «когда-то не отвечал» не выбрасывает
- * конфиг (он мог не отвечать в другой сети), а лишь ставит его в очередь позже. В режиме чёрных списков дальше идут конфиги
- * белых списков: серверы белых списков работают и в обычной сети.
- */
-object SearchPool {
-    fun build(context: Context, storage: Storage, withForeign: Boolean = storage.mode == Mode.BLACKLIST && !LiteProfile.ON): List<Candidate> {
-        val own = poolOf(context, storage, storage.mode)
-        if (!withForeign) return own
-        val seen = own.map { it.identity }.toHashSet()
-        val extra = Mode.entries.filter { it != storage.mode }
-            .flatMap { poolOf(context, Storage(context, it), null).map { c -> c.copy(foreign = true) } }
-            .filter { seen.add(it.identity) }
-        return own + extra
-    }
-
-    /** Сначала свои конфиги режима, потом чужие — отдельными списками, чтобы результаты сохранялись в данные своего режима. */
-    fun groups(context: Context, storage: Storage, withForeign: Boolean = storage.mode == Mode.BLACKLIST && !LiteProfile.ON): List<Pair<Storage, List<Candidate>>> {
-        val out = ArrayList<Pair<Storage, List<Candidate>>>()
-        out += storage to poolOf(context, storage, storage.mode)
-        if (withForeign) for (m in Mode.entries) if (m != storage.mode) {
-            val st = Storage(context, m)
-            out += st to poolOf(context, st, null)
-        }
-        return out
-    }
-
-    private fun poolOf(context: Context, storage: Storage, mode: Mode?): List<Candidate> {
-        val rows = ConfigRepository.load(storage)
-        val checks = CheckStore(storage.checksFile).load()
-        return Ranking.rank(Ranking.candidates(rows, checks, history = storage.historyView(context), mode = mode, includeDead = true, priority = storage.priorityView(), svcIds = storage.selectedServiceIds()))
-    }
-}
 
 /** Принудительная перепроверка всех конфигов: TCP-отсев, потом настоящая задержка через ядро; итоги идут в проверки и опыт. */
 object Recheck {
@@ -84,14 +33,21 @@ object Recheck {
     const val RETRY_DELAY_SEC = 120L
 
     suspend fun runAll(context: Context, mode: Mode, budgetMs: Long = BUDGET_MS, withForeign: Boolean = false, reason: String = MANUAL): String {
+        val opN = OpTracker.begin(OpTracker.RECHECK)
+        try { return runAllInner(context, mode, budgetMs, withForeign, reason, opN) } finally { OpTracker.end(opN) }
+    }
+
+    private suspend fun runAllInner(context: Context, mode: Mode, budgetMs: Long, withForeign: Boolean, reason: String, opN: Int): String {
+        val rTag = OpTracker.tag("RECHECK", opN)
         if (!XrayCore.available) return "ядро недоступно"
         if (!RecheckState.running.compareAndSet(false, true)) return "перепроверка уже идёт"
         val started = System.currentTimeMillis()
+        val cpuStart = android.os.Process.getElapsedCpuTime()
         RecheckState.roundOpen = false
         val storage = Storage(context, mode)
         if (NetInfo.kind(context) == NetInfo.Kind.NONE || FailoverGate.offlineRecently(ModeDetector.offlineAt, started)) {
             // без сети все конфиги «не отвечают», и перепроверка испортила бы приоритеты (в логе: живых 0 из 677)
-            storage.log("RECHECK: пропущена ($reason) — у телефона нет интернета")
+            storage.log("$rTag: пропущена ($reason) — у телефона нет интернета")
             RecheckState.running.value = false; RecheckState.detail.value = null
             return "нет сети"
         }
@@ -140,9 +96,9 @@ object Recheck {
                 RecheckState.progress.value = "Нет конфигов для проверки"
                 return "нет конфигов"
             }
-            for ((m, r) in resumes) Storage(context, m).log(RecheckRound.resumeLine(r) { java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.US).format(java.util.Date(it)) })
+            for ((m, r) in resumes) Storage(context, m).log(RecheckRound.resumeLine(m, r) { java.text.SimpleDateFormat("dd.MM HH:mm", java.util.Locale.US).format(java.util.Date(it)) })
             storage.log(
-                "RECHECK: старт ($reason), режим ${mode.title}, конфигов $totalCount" +
+                "$rTag: старт ($reason), режим ${mode.title}, конфигов $totalCount" +
                     groups.joinToString("") { (st, l) -> ", ${if (st.mode == mode) "свои" else "из режима «${st.mode.title}»"} ${l.size}" } +
                     (if (withForeign) "" else " (только этот режим)") + (if (benchCount > 0) "; запасных из крупных источников $benchCount (проверю, если основных не хватит)" else "") +
                     (if (quarantineSkipped > 0) "; пропущено $quarantineSkipped: недавно мёртвые и в этой сети подряд не работали" else "")
@@ -171,8 +127,8 @@ object Recheck {
                         if (why != null) {
                             queue.addAll(benchGroups)
                             totalCount += benchCount
-                            storage.log("RECHECK: достаю запасных из крупных источников ($benchCount): $why")
-                        } else storage.log("RECHECK: запасных из крупных источников не трогаю — основных хватило (живых ${alive.get()})")
+                            storage.log("$rTag: достаю запасных из крупных источников ($benchCount): $why")
+                        } else storage.log("$rTag: запасных из крупных источников не трогаю — основных хватило (живых ${alive.get()})")
                     }
                     if (queue.isEmpty()) break
                 }
@@ -254,25 +210,29 @@ object Recheck {
                 if (!search.finished && !search.aborted && !search.suspectedOffline) budgetCut = true
                 val offlineNow = search.suspectedOffline
                 MemInfo.log(context, "перепроверка: конец")
-                st.log("RECHECK: итог по этапам — хостов проверено по TCP ${search.triedTcp} (не открылись ${search.tcpFailed}), запусков ядра ${search.probed}, ответов без запуска (ProbeShare) ${ProbeShare.saved}, пропущено по адресу ${search.hostSkipped}")
-                st.log("RECHECK: время по этапам — TCP в среднем ${if (search.triedTcp > 0) search.tcpMsTotal / search.triedTcp else 0} мс на хост, проба через ядро в среднем ${if (search.probed > 0) search.probeMsTotal / search.probed else 0} мс (живые ${if (search.probeOkCount > 0) search.probeOkMsTotal / search.probeOkCount else 0} мс ×${search.probeOkCount}, мёртвые ${if (search.probed > search.probeOkCount) (search.probeMsTotal - search.probeOkMsTotal) / (search.probed - search.probeOkCount) else 0} мс ×${(search.probed - search.probeOkCount).coerceAtLeast(0)}), притормаживал из-за нагрузки роутера ${search.throttled} раз, параллельно TCP ${ParallelGovernor.capFor(gov.tcp(govNet, lvlCap), NetInfo.kind(context) == NetInfo.Kind.MOBILE)}, проб ${gov.probe(govNet, probeBase, lvlCap)}, скорость ${speed}, уровень сети ${gov.level(govNet)}")
-                ProbeStats.lines(detailProbe, govNet).forEach { st.log("RECHECK: $it") }
-                if (offlineNow) {
+                st.log("$rTag: итог по этапам — хостов проверено по TCP ${search.triedTcp} (не открылись ${search.tcpFailed}), запусков ядра ${search.probed}, ответов без запуска (ProbeShare) ${ProbeShare.saved}, пропущено по адресу ${search.hostSkipped}")
+                st.log("$rTag: время по этапам — TCP в среднем ${if (search.triedTcp > 0) search.tcpMsTotal / search.triedTcp else 0} мс на хост, проба через ядро в среднем ${if (search.probed > 0) search.probeMsTotal / search.probed else 0} мс (живые ${if (search.probeOkCount > 0) search.probeOkMsTotal / search.probeOkCount else 0} мс ×${search.probeOkCount}, мёртвые ${if (search.probed > search.probeOkCount) (search.probeMsTotal - search.probeOkMsTotal) / (search.probed - search.probeOkCount) else 0} мс ×${(search.probed - search.probeOkCount).coerceAtLeast(0)}), притормаживал из-за нагрузки роутера ${search.throttled} раз, параллельно TCP ${ParallelGovernor.capFor(gov.tcp(govNet, lvlCap), NetInfo.kind(context) == NetInfo.Kind.MOBILE)}, проб ${gov.probe(govNet, probeBase, lvlCap)}, скорость ${speed}, уровень сети ${gov.level(govNet)}")
+                ProbeStats.lines(detailProbe, govNet).forEach { st.log("$rTag: $it") }
+                val offlineVerdict = OfflineVerdict.decide(offlineNow, ModeDetector.lastRuOkAt, ModeDetector.lastRuNet, govNet, System.currentTimeMillis())
+                if (offlineVerdict == OfflineVerdict.Kind.FOREIGN_BLOCKED) {
+                    // российские открывались в этой сети: интернет есть, закрыты зарубежные адреса — не «нет сети» и не снижаем число проверок
+                    st.log("$rTag: " + OfflineVerdict.text(search.offlineFailN, ModeDetector.lastRuOkAt, System.currentTimeMillis()))
+                } else if (offlineNow) {
                     // серверы подряд не открыли TCP — вероятнее всего, нет интернета у телефона, а не умерли серверы: ограничение не снимаем, а ужесточаем
-                    if (gov.outage(govNet, System.currentTimeMillis(), startedAt = search.firstFailAt.takeIf { it > 0 } ?: -1L)) st.log("RECHECK: сеть $govNet потеряла интернет во время перепроверки — в следующий раз параллельных проверок будет меньше")
+                    if (gov.outage(govNet, System.currentTimeMillis(), startedAt = search.firstFailAt.takeIf { it > 0 } ?: -1L)) st.log("$rTag: сеть $govNet потеряла интернет во время перепроверки — в следующий раз параллельных проверок будет меньше")
                     ModeDetector.offlineAt = System.currentTimeMillis()
                 } else gov.finish(govNet, System.currentTimeMillis())
                 gov.save()
-                if (search.throttled > 0) st.log("RECHECK: роутер отвечал медленно — притормаживал проверки ${search.throttled} раз(а)")
+                if (search.throttled > 0) st.log("$rTag: роутер отвечал медленно — притормаживал проверки ${search.throttled} раз(а)")
                 checked += sink.count
                 if (offlineNow) {
-                    abortNote = "похоже, у телефона нет интернета"
-                    st.log("RECHECK: прервана — серверы подряд не открыли TCP, ${abortNote}")
+                    abortNote = if (offlineVerdict == OfflineVerdict.Kind.FOREIGN_BLOCKED) "дальше искать бессмысленно: зарубежные адреса закрыты, интернет есть" else "похоже, у телефона нет интернета"
+                    st.log("$rTag: прервана — серверы подряд не открыли TCP, ${abortNote}")
                     break
                 }
                 if (search.aborted && StopRequest.requestedSince(started)) {
                     userStopped = true
-                    st.log("RECHECK: остановлена вами — проверено ${sink.count} серверов, результаты сохранены")
+                    st.log("$rTag: остановлена вами — проверено ${sink.count} серверов, результаты сохранены")
                     break
                 }
                 if (search.aborted) {
@@ -287,7 +247,7 @@ object Recheck {
                             if (reason != "повтор") enqueueRetry(context, mode)
                         }
                     }
-                    st.log("RECHECK: прервана — $abortNote")
+                    st.log("$rTag: прервана — $abortNote")
                     break
                 }
             }
@@ -296,8 +256,8 @@ object Recheck {
             // круг дошёл до конца (или вы его остановили) — файл круга не нужен; иначе остаётся, и следующий запуск продолжит
             RecheckState.roundOpen = budgetCut && !interrupted && !userStopped
             if ((!interrupted && !budgetCut) || userStopped) allGroups.forEach { (st, _) -> try { roundFileOf(st).delete() } catch (_: Throwable) { } }
-            else if (budgetCut && !interrupted) trackers.values.firstOrNull()?.let { storage.log("RECHECK: круг не закончен (проверено ${it.count} в этом круге), следующий запуск продолжит с этого места") }
-            if (interrupted) storage.log("RECHECK: сервисы, список обхода и приоритеты не трогаю — перепроверка прервана")
+            else if (budgetCut && !interrupted) trackers.values.firstOrNull()?.let { storage.log("$rTag: круг не закончен (проверено ${it.count} в этом круге), следующий запуск продолжит с этого места") }
+            if (interrupted) storage.log("$rTag: сервисы, список обхода и приоритеты не трогаю — перепроверка прервана")
             try {
                 if (!interrupted && !userStopped && !budgetCut && budgetMs - (System.currentTimeMillis() - started) > 0) {
                     RecheckState.progress.value = "Проверяю сервисы у рабочих конфигов…"
@@ -325,7 +285,9 @@ object Recheck {
             val seconds = (System.currentTimeMillis() - started) / 1000
             val stoppedByUser = userStopped || StopRequest.requestedSince(started)
             val summary = "проверено $checked из $totalCount, живых ${alive.get()}, за $seconds с" + (if (abortNote.isNotEmpty()) " (прервана: $abortNote)" else "") + (if (stoppedByUser) " (остановлена вами, результаты сохранены)" else "")
-            storage.log("RECHECK: $summary")
+            BgLimitsProbe.check(context, storage)
+            DayStats.onRecheck()
+            storage.log("$rTag: $summary" + CpuUsage.suffix(android.os.Process.getElapsedCpuTime() - cpuStart, System.currentTimeMillis() - started))
             LocalSocks.statsLine()?.let { storage.log(it) }
             RecheckState.progress.value = "Перепроверка завершена: $summary"
             PlanBus.notifyChanged()
@@ -342,6 +304,11 @@ object Recheck {
 
     /** Только приложения (сервисы) у уже рабочих конфигов: без TCP-отсева и без полной перепроверки всех конфигов. */
     suspend fun runServices(context: Context, mode: Mode, reason: String = MANUAL): String {
+        val opN = OpTracker.begin(OpTracker.SERVICES)
+        try { return runServicesInner(context, mode, reason) } finally { OpTracker.end(opN) }
+    }
+
+    private suspend fun runServicesInner(context: Context, mode: Mode, reason: String): String {
         if (!XrayCore.available) return "ядро недоступно"
         if (!RecheckState.running.compareAndSet(false, true)) return "перепроверка уже идёт"
         val storage = Storage(context, mode)

@@ -86,7 +86,26 @@ class DesktopSettings(private val file: File = Paths.settingsFile) {
         get() = str("lang", "")
         set(v) = put("lang", v)
 
+    /** Что делать при закрытии окна крестиком: `ask` (спросить один раз), `tray`, `quit`. */
+    var closeAction: CloseAction
+        get() = CloseAction.parse(props.getProperty("closeAction"))
+        set(v) = put("closeAction", v.wire)
+
     var startMinimized: Boolean
         get() = bool("startMinimized", false)
         set(v) = put("startMinimized", v.toString())
+
+    /** Автокопия настроек и данных раз в неделю в `backups/` (как на телефоне; по умолчанию включена). */
+    var autoBackup: Boolean
+        get() = bool("autoBackup", true)
+        set(v) = put("autoBackup", v.toString())
+
+    var lastAutoBackupMs: Long
+        get() = props.getProperty("lastAutoBackupMs")?.toLongOrNull() ?: 0L
+        set(v) = put("lastAutoBackupMs", v.toString())
+
+    /** Папка, где в последний раз выбирали файл копии (не в копию). Пусто — домашняя. */
+    var lastBackupDir: String
+        get() = str("lastBackupDir", "")
+        set(v) = put("lastBackupDir", v)
 }

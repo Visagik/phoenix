@@ -378,13 +378,15 @@ internal fun UpdatePage(vm: MainViewModel) {
             u.busy -> Text(tr("Проверяю…"), style = MaterialTheme.typography.bodyLarge)
             u.failed -> Text(tr("Не удалось проверить: нет связи с GitHub"), color = MaterialTheme.colorScheme.error)
             u.newer(current) -> Text(tr("Новая версия: {}", u.tag), style = MaterialTheme.typography.titleMedium)
+            u.variantOffer(current, BuildConfig.DEBUG) -> Text(tr("Доступна версия {} в выбранном варианте («{}»)", u.tag, channelTitle(u.channel.orEmpty())), style = MaterialTheme.typography.titleMedium)
             u.checkedAt != 0L -> Text(tr("Установлена последняя версия"), style = MaterialTheme.typography.bodyLarge)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(enabled = !u.busy, onClick = { vm.checkUpdate(force = true) }) { Text(tr("Проверить сейчас")) }
             if (u.newer(current)) OutlinedButton(onClick = { openUrl(context, u.url.ifEmpty { UpdateCheck.PAGE_URL }) }) { Text(tr("Открыть страницу загрузки")) }
         }
-        if (u.newer(current)) InstallControls(vm, u.reinstall)
+        if (u.newer(current) || u.variantOffer(current, BuildConfig.DEBUG)) InstallControls(vm, u.reinstall)
+        if (!LiteProfile.ON) ChannelRow(u.channel) { vm.setUpdateChannel(it) }
         Text(
             tr("Приложение раз в сутки смотрит страницу релизов на GitHub; при выходе новой версии придёт отдельное уведомление. Установить её можно кнопкой «Скачать и установить» или вручную: скачайте APK на странице релиза."),
             style = MaterialTheme.typography.bodySmall,

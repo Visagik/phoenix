@@ -344,24 +344,29 @@ class TargetsWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             return Result.success()
         }
         LiveActivity.targets.value = tr("Подбираю серверы для целей…")
+        val cpuStart = android.os.Process.getElapsedCpuTime()
+        val wallStart = System.currentTimeMillis()
+        val opN = OpTracker.begin(OpTracker.TARGETS)
         val summary = try {
             TargetsRunner.run(applicationContext)
         } catch (e: kotlinx.coroutines.CancellationException) {
             // система остановила работу (смена сети при подключении VPN, низкий заряд): повторим позже, а не считаем ошибкой
             // причина остановки (WorkManager 2.9+): без неё не понять, что именно прерывает проверку целей
             val why = if (android.os.Build.VERSION.SDK_INT >= 31) " (причина $stopReason)" else "" // stopReason — API 31
-            Storage(applicationContext).log("TARGETS: прервано системой$why, повторю через 10 минут")
+            Storage(applicationContext).log("${OpTracker.tag("TARGETS", opN)}: прервано системой$why, повторю через 10 минут")
             LiveActivity.targets.value = ""
             LiveActivity.targetsDetail.value = null
             enqueueRetry(applicationContext)
             throw e
         } catch (e: Exception) {
             "ошибка: ${e.message}"
+        } finally {
+            OpTracker.end(opN) // и при Error: операция не должна «висеть» в состоянии процесса
         }
         LiveActivity.targets.value = ""
         LiveActivity.targetsDetail.value = null
         AppSettings(applicationContext).lastTargetsAt = System.currentTimeMillis()
-        Storage(applicationContext).log("TARGETS: $summary")
+        Storage(applicationContext).log("${OpTracker.tag("TARGETS", opN)}: $summary" + CpuUsage.suffix(android.os.Process.getElapsedCpuTime() - cpuStart, System.currentTimeMillis() - wallStart))
         LocalSocks.statsLine()?.let { Storage(applicationContext).log(it) }
         return Result.success()
     }

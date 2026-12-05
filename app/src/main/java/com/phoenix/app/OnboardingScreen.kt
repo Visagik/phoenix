@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
@@ -84,6 +85,8 @@ fun onboardingEnv(context: Context): Onboarding.Env {
         autostartConfirmed = AppSettings(context).autostartConfirmed,
         hasServers = hasServers,
         usageGranted = try { ForegroundWatcher.hasAccess(context) } catch (_: Throwable) { true },
+        lite = LiteProfile.ON,
+        channelChosen = AppSettings(context).updateChannel != null,
     )
 }
 
@@ -139,7 +142,7 @@ fun OnboardingScreen(steps: List<Onboarding.Step>, vm: MainViewModel, onDone: ()
             Onboarding.Step.AUTOSTART -> Background.openAutostart(context)
             Onboarding.Step.USAGE -> ForegroundWatcher.openAccessSettings(context)
             Onboarding.Step.SERVERS -> vm.runNow()
-            Onboarding.Step.WELCOME, Onboarding.Step.TIPS -> {}
+            Onboarding.Step.WELCOME, Onboarding.Step.TIPS, Onboarding.Step.CHANNEL -> {}
         }
     }
 
@@ -152,6 +155,7 @@ fun OnboardingScreen(steps: List<Onboarding.Step>, vm: MainViewModel, onDone: ()
         Onboarding.Step.AUTOSTART -> tr("Автозапуск")
         Onboarding.Step.USAGE -> tr("Данные об использовании")
         Onboarding.Step.SERVERS -> tr("Первые серверы")
+        Onboarding.Step.CHANNEL -> tr("Какую версию получать?")
         Onboarding.Step.TIPS -> tr("Напоследок")
     }
     val body = when (step) {
@@ -168,6 +172,7 @@ fun OnboardingScreen(steps: List<Onboarding.Step>, vm: MainViewModel, onDone: ()
         Onboarding.Step.AUTOSTART -> tr("Разрешите автозапуск для Phoenix в настройках телефона и вернитесь сюда.")
         Onboarding.Step.USAGE -> tr("Нужен, чтобы Phoenix видел, какое приложение открыто, и включал для него свой сервер. Найдите Phoenix в списке и разрешите доступ.")
         Onboarding.Step.SERVERS -> tr("Соберём список серверов — это займёт несколько минут.")
+        Onboarding.Step.CHANNEL -> ""
         Onboarding.Step.TIPS -> tr("Свой сервер для приложений: привяжите отдельный сервер к Telegram, ChatGPT и другим сервисам — они начнут работать намного быстрее.") + "\n\n" + tr("Фишки: плитки в шторке, виджет, ярлыки и многое другое, о чём в настройках не узнать. Они в «Ещё», вкладка «Фишки».") + "\n\n" + tr("И обязательно пройдитесь по настройкам: их много, и именно они подстроят Phoenix под вас.")
     }
     val ifSkipped = when (step) {
@@ -179,6 +184,7 @@ fun OnboardingScreen(steps: List<Onboarding.Step>, vm: MainViewModel, onDone: ()
         Onboarding.Step.AUTOSTART -> tr("Если пропустить: VPN может пропадать после очистки памяти.")
         Onboarding.Step.USAGE -> tr("Если пропустить: отдельные серверы под приложения не будут включаться при их открытии.")
         Onboarding.Step.SERVERS -> tr("Если пропустить: серверы можно собрать позже, меню ⋮ на главной.")
+        Onboarding.Step.CHANNEL -> ""
         Onboarding.Step.TIPS -> ""
     }
     val icon = when (step) {
@@ -190,6 +196,7 @@ fun OnboardingScreen(steps: List<Onboarding.Step>, vm: MainViewModel, onDone: ()
         Onboarding.Step.AUTOSTART -> Icons.Filled.Warning
         Onboarding.Step.USAGE -> Icons.Filled.Check
         Onboarding.Step.SERVERS -> Icons.Filled.Search
+        Onboarding.Step.CHANNEL -> Icons.Filled.Info
         Onboarding.Step.TIPS -> Icons.Filled.Build
     }
     val actionLabel = when (step) {
@@ -212,8 +219,17 @@ fun OnboardingScreen(steps: List<Onboarding.Step>, vm: MainViewModel, onDone: ()
                 Spacer(Modifier.height(24.dp))
                 Text(title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(12.dp))
-                Text(body, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant, textAlign = if (step == Onboarding.Step.WELCOME || step == Onboarding.Step.TIPS) TextAlign.Start else TextAlign.Center)
-                if (satisfied && step != Onboarding.Step.WELCOME) {
+                if (step == Onboarding.Step.CHANNEL) {
+                    ChannelCards(AppSettings(context).updateChannel.takeIf { tick >= 0 }) { c ->
+                        AppSettings(context).updateChannel = c
+                        try { Storage(context).log("UPDATE: " + UpdateChecker.channelLog(c)) } catch (_: Throwable) { }
+                        tick++
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(tr("Выбор начнёт действовать со следующего обновления. Изменить можно в «Ещё → Обновления»."), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                }
+                if (body.isNotEmpty()) Text(body, style = MaterialTheme.typography.bodyLarge, color = scheme.onSurfaceVariant, textAlign = if (step == Onboarding.Step.WELCOME || step == Onboarding.Step.TIPS) TextAlign.Start else TextAlign.Center)
+                if (satisfied && step != Onboarding.Step.WELCOME && step != Onboarding.Step.CHANNEL) {
                     Spacer(Modifier.height(12.dp))
                     Text(tr("Уже готово"), style = MaterialTheme.typography.titleMedium, color = PhoenixTheme.ok(appDark()))
                 }
@@ -230,7 +246,7 @@ fun OnboardingScreen(steps: List<Onboarding.Step>, vm: MainViewModel, onDone: ()
                 FilledTonalButton(onClick = { onOpenTips() }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(tr("Открыть «Фишки»")) }
                 Spacer(Modifier.height(8.dp))
             }
-            if (step != Onboarding.Step.WELCOME && step != Onboarding.Step.TIPS && !satisfied) {
+            if (step != Onboarding.Step.WELCOME && step != Onboarding.Step.TIPS && step != Onboarding.Step.CHANNEL && !satisfied) {
                 FilledTonalButton(onClick = { act() }, enabled = !(step == Onboarding.Step.SERVERS && running), modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(actionLabel) }
                 Spacer(Modifier.height(8.dp))
             }
@@ -238,7 +254,7 @@ fun OnboardingScreen(steps: List<Onboarding.Step>, vm: MainViewModel, onDone: ()
                 Button(onClick = { next() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                     Text(if (step == Onboarding.Step.WELCOME) tr("Настроим") else if (last) tr("Готово") else tr("Продолжить"))
                 }
-            } else {
+            } else if (step != Onboarding.Step.CHANNEL) {
                 TextButton(onClick = { next() }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text(tr("Пропустить")) }
             }
         }

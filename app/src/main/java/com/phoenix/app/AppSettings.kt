@@ -297,6 +297,17 @@ class AppSettings(context: Context, private val scope: Scope = Scope.AUTO) {
     var updateReinstall: Boolean
         get() = prefs.getBoolean("update_reinstall", false)
         set(v) = prefs.edit().putBoolean("update_reinstall", v).apply()
+    /**
+     * Какую версию получать: «release» (обычная) или «debug» (для тестировщиков); null — ещё не выбирал. Только full: в Lite не используется.
+     * Входит в резервную копию.
+     */
+    var updateChannel: String?
+        get() = prefs.getString("update_channel", null)?.takeIf { it == UpdateCheck.CHANNEL_RELEASE || it == UpdateCheck.CHANNEL_DEBUG }
+        set(v) = prefs.edit().apply { if (v == UpdateCheck.CHANNEL_RELEASE || v == UpdateCheck.CHANNEL_DEBUG) putString("update_channel", v) else remove("update_channel") }.apply()
+    /** В последнем найденном релизе есть оба файла full (с «debug» и без): тогда можно предложить ту же версию другим вариантом. */
+    var updateVariantsBoth: Boolean
+        get() = prefs.getBoolean("update_variants_both", false)
+        set(v) = prefs.edit().putBoolean("update_variants_both", v).apply()
     var updateNotified: String
         get() = prefs.getString("update_notified", "") ?: ""
         set(v) = prefs.edit().putString("update_notified", v).apply()

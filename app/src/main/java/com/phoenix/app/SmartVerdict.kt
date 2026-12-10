@@ -7,6 +7,12 @@ package com.phoenix.app
 object SmartVerdict {
     enum class Kind { NO_NETWORK, NO_INTERNET, SERVER_DEAD, TUNNEL_OK }
 
+    /** Какое уточнение показать: нет сети (или у сети нет интернета) — серое «Нет сети», иначе идёт поиск. Слов в тексте не угадываем. */
+    fun sub(kind: Kind): VpnSub = when (kind) {
+        Kind.NO_NETWORK, Kind.NO_INTERNET -> VpnSub.NO_NETWORK
+        Kind.SERVER_DEAD, Kind.TUNNEL_OK -> VpnSub.SEARCHING
+    }
+
     data class Result(val kind: Kind, val text: String, val switchServer: Boolean)
 
     /** [app] — название открытого приложения (из целей) или пусто, если оно неизвестно. */

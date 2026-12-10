@@ -24,6 +24,11 @@ object DefaultSources {
         // адреса из README авторов; из песочницы не открылись (404/блок прокси), проверяются на телефоне
         "https://raw.githubusercontent.com/Pawdroid/Free-servers/main/sub",
         "https://raw.githubusercontent.com/roosterkid/openproxylist/refs/heads/main/V2RAY_RAW.txt",
+        // шаг 40 (журнал 05–06.12): новые источники по решению владельца; российские хосты открываются и при белых списках
+        "https://hub.mos.ru/rkp/sub-roskompozor/raw/main/bl",
+        "https://hub.mos.ru/kfwl/auto/raw/main/bl",
+        "https://raw.githubusercontent.com/svinakraft-maker/FlareFeed/main/public/ru.txt",
+        "https://raw.githubusercontent.com/rvvg/proxy-subs/main/subs/all.txt",
     )
 
     val WHITE = listOf(
@@ -68,6 +73,8 @@ object DefaultSources {
         // Через Яндекс.Переводчик (домен Яндекса в белом списке): схема из README igareck
         "https://translate.yandex.ru/translate?url=https://bitbucket.org/igareck/vpn-configs-for-russia/raw/main/Vless-Reality-White-Lists-Rus-Mobile.txt&lang=de-de",
         // Российские хостинги (экспериментально: Mos.Hub, по отзывам, снесён; GitVerse не во всех белых списках). Мёртвые уберёт автоудаление
+        // шаг 40: белый список «Роскомпозор» — первым среди российских хостов
+        "https://hub.mos.ru/rkp/sub-roskompozor/raw/main/wl",
         "https://gitverse.ru/api/repos/zieng2/wl/raw/branch/master/list_universal.txt",
         "https://hub.mos.ru/zieng2/wl/raw/main/list_universal.txt",
         "https://gitverse.ru/api/repos/flaafix/AetrisVPN/raw/branch/master/AetrisVPN.txt",

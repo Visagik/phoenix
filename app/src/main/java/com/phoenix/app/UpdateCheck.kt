@@ -1,5 +1,8 @@
 package com.phoenix.app
 
+import org.json.JSONException
+import org.json.JSONObject
+
 /** Описание последнего релиза на GitHub (то, что нужно для плашки и уведомления). */
 data class ReleaseInfo(val tag: String, val url: String, val apkUrl: String, val notes: String, val apkSha256: String = "", val apkSize: Long = 0L, val signingSha256: String = "", val signingSet: Set<String> = emptySet(), val variantsBoth: Boolean = false)
 
@@ -11,28 +14,8 @@ object UpdateCheck {
     const val API_URL = "https://api.github.com/repos/Visagik/phoenix/releases/latest"
     const val PAGE_URL = "https://github.com/Visagik/phoenix/releases/latest"
 
-    private fun str(json: String, key: String): String? {
-        val m = Regex("\"" + Regex.escape(key) + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(json) ?: return null
-        return unescape(m.groupValues[1])
-    }
-
-    private fun unescape(s: String): String {
-        if (!s.contains('\\')) return s
-        val sb = StringBuilder()
-        var i = 0
-        while (i < s.length) {
-            val c = s[i]
-            if (c == '\\' && i + 1 < s.length) {
-                when (val n = s[i + 1]) {
-                    'n' -> sb.append('\n'); 't' -> sb.append('\t'); 'r' -> {}
-                    'u' -> if (i + 5 < s.length) { s.substring(i + 2, i + 6).toIntOrNull(16)?.let { sb.append(it.toChar()) }; i += 4 }
-                    else -> sb.append(n)
-                }
-                i += 2
-            } else { sb.append(c); i++ }
-        }
-        return sb.toString()
-    }
+    /** Строка из объекта; нет поля или `null` — null (у org.json `optString` для `null` вернул бы текст «null»). */
+    private fun str(o: JSONObject, key: String): String? = if (o.isNull(key)) null else o.optString(key)
 
     /**
      * Свой ли это файл: Lite-файл узнаётся по слову «lite» в ИМЕНИ файла (часть ссылки после последнего «/», без учёта регистра),
@@ -81,26 +64,29 @@ object UpdateCheck {
 
     /** Ответ `releases/latest`; null — не похоже на релиз. Черновики и предрелизы API туда не отдаёт. */
     fun parse(json: String, lite: Boolean = LiteProfile.ON, channel: String? = null): ReleaseInfo? {
-        val tag = str(json, "tag_name")?.trim().orEmpty()
+        val root = try { JSONObject(json) } catch (_: JSONException) { return null }
+        val tag = str(root, "tag_name")?.trim().orEmpty()
         if (tag.isEmpty() || tag.length > 40) return null
-        val url = str(json, "html_url")?.takeIf { it.startsWith("https://github.com/") } ?: PAGE_URL
-        // в релизе может быть несколько APK (full и Lite): берём первый СВОЕГО варианта, а не просто первый
-        val apkMatches = Regex("\"browser_download_url\"\\s*:\\s*\"(https://[^\"]+?\\.apk)\"").findAll(json).toList()
-        val urls = apkMatches.map { it.groupValues[1] }
-        val picked = pickApk(urls, lite, channel)
-        val apkMatch = apkMatches.firstOrNull { it.groupValues[1] == picked && picked.isNotEmpty() }
-        val apk = apkMatch?.groupValues?.get(1).orEmpty()
-        // в описании файла контрольная сумма и размер идут ДО ссылки; берём то, что между предыдущей ссылкой (или началом) и этой
-        var sha = ""
-        var size = 0L
-        if (apkMatch != null) {
-            val before = json.substring(0, apkMatch.range.first)
-            val own = before.substring(before.lastIndexOf("\"browser_download_url\"").coerceAtLeast(0))
-            sha = Regex("\"digest\"\\s*:\\s*\"sha256:([0-9a-fA-F]{64})\"").findAll(own).lastOrNull()?.groupValues?.get(1)?.lowercase().orEmpty()
-            size = Regex("\"size\"\\s*:\\s*(\\d{1,12})").findAll(own).lastOrNull()?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val url = str(root, "html_url")?.takeIf { it.startsWith("https://github.com/") } ?: PAGE_URL
+        // в релизе может быть несколько APK (full и Lite): берём первый СВОЕГО варианта, а не просто первый;
+        // контрольная сумма и размер берутся из описания того же файла
+        class Asset(val url: String, val sha: String, val size: Long)
+        val assets = ArrayList<Asset>()
+        val arr = root.optJSONArray("assets")
+        if (arr != null) for (i in 0 until arr.length()) {
+            val a = arr.optJSONObject(i) ?: continue
+            val u = str(a, "browser_download_url") ?: continue
+            if (!(u.startsWith("https://") && u.endsWith(".apk"))) continue
+            val d = str(a, "digest").orEmpty()
+            val sha = if (d.startsWith("sha256:") && d.length == 71 && d.substring(7).all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) d.substring(7).lowercase() else ""
+            val size = a.optLong("size").takeIf { it in 0..999_999_999_999L } ?: 0L
+            assets += Asset(u, sha, size)
         }
-        val body = str(json, "body") ?: ""
-        return ReleaseInfo(tag, url, apk, body.take(600), sha, size, signingFromNotes(body), signingSetFromNotes(body), hasBothVariants(urls, lite))
+        val urls = assets.map { it.url }
+        val picked = pickApk(urls, lite, channel)
+        val asset = assets.firstOrNull { it.url == picked && picked.isNotEmpty() }
+        val body = str(root, "body") ?: ""
+        return ReleaseInfo(tag, url, asset?.url.orEmpty(), body.take(600), asset?.sha.orEmpty(), asset?.size ?: 0L, signingFromNotes(body), signingSetFromNotes(body), hasBothVariants(urls, lite))
     }
 
     /**
@@ -180,6 +166,14 @@ object ReinstallPlan {
     fun neededByRelease(ownCerts: Set<String>, releaseSigning: Set<String>): Boolean =
         releaseSigning.isNotEmpty() && ownCerts.isNotEmpty() &&
             releaseSigning.none { r -> ownCerts.any { it.equals(r, ignoreCase = true) } }
+
+    /**
+     * То же с учётом варианта. Lite при смене ключа подписывается только новым ключом без родословной (`docs/KEY_ROTATION.md`), а в описании
+     * релиза прежний отпечаток стоит первым: для Lite он не считается, иначе установленная со старым ключом Lite не узнала бы о переустановке
+     * до скачивания. Отпечаток один — правило обычное.
+     */
+    fun neededByRelease(ownCerts: Set<String>, releaseSigning: Set<String>, lite: Boolean): Boolean =
+        if (lite && releaseSigning.size >= 2) neededByRelease(ownCerts, releaseSigning.drop(1).toSet()) else neededByRelease(ownCerts, releaseSigning)
 
     /** По скачанному файлу (надёжнее описания): ключи файла и установленной версии не пересекаются. */
     fun neededByFile(ownCerts: Set<String>, fileCerts: Set<String>): Boolean =

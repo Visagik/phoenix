@@ -16,8 +16,8 @@ android {
         targetSdk = 35
         // Релизная версия. Для проверки самообновления можно собрать «старую» версию, не меняя исходники:
         // ./gradlew assembleDebug -PphoenixVersionName=3.9.65 -PphoenixVersionCode=79
-        versionCode = (project.findProperty("phoenixVersionCode") as String?)?.toIntOrNull() ?: 83
-        versionName = "3.9.69"
+        versionCode = (project.findProperty("phoenixVersionCode") as String?)?.toIntOrNull() ?: 84
+        versionName = "3.9.70"
         (project.findProperty("phoenixVersionName") as String?)?.let { versionName = it }
     }
 
@@ -111,4 +111,6 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 
     testImplementation("junit:junit:4.13.2")
+    // на JVM-тестах org.json из android.jar — заглушки, которые бросают «not mocked»; тестам нужна настоящая реализация
+    testImplementation("org.json:json:20240303")
 }

@@ -76,4 +76,68 @@ class ReinstallPlanTest {
         assertEquals(setOf(a, b), UpdateCheck.signingSetFromNotes("Signing: ${a.uppercase()}\nsignature = ${colon(b)}"))
         assertFalse(ReinstallPlan.neededByRelease(setOf(a), UpdateCheck.signingSetFromNotes("Signing: ${a.uppercase()}")))
     }
+
+    // ---- ротация ключа 3.9.70: старый ключ, новый ключ с родословной, чужой ключ ----
+    private val oldKey = "1".repeat(64)
+    private val newKey = "2".repeat(64)
+    private val thirdKey = "3".repeat(64)
+
+    @Test
+    fun installedOldKeyAcceptsFileWithNewKeyAndLineage() {
+        // у файла с родословной история ключей: старый и новый; установлено со старым ключом → пересечение есть, поверх встанет
+        assertFalse(ReinstallPlan.neededByFile(setOf(oldKey), setOf(oldKey, newKey)))
+        // после ротации у установленного тоже обе записи; следующий файл с тем же набором тоже ставится поверх
+        assertFalse(ReinstallPlan.neededByFile(setOf(oldKey, newKey), setOf(oldKey, newKey)))
+        assertFalse(ReinstallPlan.neededByFile(setOf(newKey), setOf(oldKey, newKey)))
+    }
+
+    @Test
+    fun fileWithThirdKeyIsRejected() {
+        assertTrue(ReinstallPlan.neededByFile(setOf(oldKey), setOf(thirdKey)))
+        assertTrue(ReinstallPlan.neededByFile(setOf(oldKey, newKey), setOf(thirdKey)))
+        assertTrue(ReinstallPlan.neededByFile(setOf(newKey), setOf(thirdKey)))
+    }
+
+    @Test
+    fun noteWithTwoFingerprintsKeepsFullOnPlaceAndSendsLiteToReinstall() {
+        val notes = setOf(oldKey, newKey) // прежний первым
+        // full со старым или новым ключом: поверх
+        assertFalse(ReinstallPlan.neededByRelease(setOf(oldKey), notes, lite = false))
+        assertFalse(ReinstallPlan.neededByRelease(setOf(newKey), notes, lite = false))
+        // Lite со старым ключом: только новый ключ без родословной — нужна переустановка, и об этом известно до скачивания
+        assertTrue(ReinstallPlan.neededByRelease(setOf(oldKey), notes, lite = true))
+        // Lite, уже переустановленная с новым ключом: поверх
+        assertFalse(ReinstallPlan.neededByRelease(setOf(newKey), notes, lite = true))
+        // чужой ключ в обоих вариантах — переустановка
+        assertTrue(ReinstallPlan.neededByRelease(setOf("9".repeat(64)), notes, lite = false))
+        assertTrue(ReinstallPlan.neededByRelease(setOf("9".repeat(64)), notes, lite = true))
+    }
+
+    @Test
+    fun singleFingerprintRuleIsTheSameForLite() {
+        assertFalse(ReinstallPlan.neededByRelease(setOf(oldKey), setOf(oldKey), lite = true))
+        assertTrue(ReinstallPlan.neededByRelease(setOf(oldKey), setOf(newKey), lite = true))
+    }
+
+    @Test
+    fun rotationNeverLowersTheVersionCheck() {
+        // подпись и номер версии проверяются независимо: новый ключ не разрешает установить старый номер
+        assertFalse(UpdateInstall.codeAllowed(82, 83, variantSwitch = false))
+        assertFalse(UpdateInstall.codeAllowed(82, 83, variantSwitch = true))
+        assertTrue(UpdateInstall.codeAllowed(84, 83, variantSwitch = false))
+    }
+
+    @Test
+    fun debug3969ToReleaseOverTheTopIsNeitherReinstallNorBlocked() {
+        // установлена debug 3.9.69 (код 83, старый ключ), выходит release 3.9.70 (код выше) с родословной «старый → новый»
+        val notes = setOf(oldKey, newKey)
+        assertFalse("по заметкам", ReinstallPlan.neededByRelease(setOf(oldKey), notes, lite = false))
+        assertFalse("по файлу", ReinstallPlan.neededByFile(setOf(oldKey), setOf(oldKey, newKey)))
+        // флаг debuggable у файла и у установленной разный, номер выше: ставится (правило «тот же номер» к другой версии не относится)
+        assertTrue(UpdateInstall.codeAllowed(84, 83, variantSwitch = true))
+        assertTrue(UpdateInstall.codeAllowed(84, 83, variantSwitch = false))
+        // а тот же номер без смены варианта по-прежнему отказ
+        assertFalse(UpdateInstall.codeAllowed(83, 83, variantSwitch = false))
+    }
 }
+

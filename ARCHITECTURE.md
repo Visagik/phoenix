@@ -14,6 +14,17 @@
 | Как читать ответ проверки (сертификат, регион, коды сайта) | `TlsOutcome`, `RegionVote`, `Soft` | `CheckVerdicts.kt` |
 | Что написано в названии конфига (белые/чёрные, спецназначение) | `ListHint` | `ListHint.kt` |
 | Режим «чёрные / белые списки», когда менять | `ModeDetector`, `ModeGate`, `WobbleGuard` | `ModeDetector.kt`, `ModeGate.kt` |
+| Можно ли проверять связь, определять режим и менять сервер, когда у телефона нет сети; как часто определять режим (5 → 10 → 20 мин) | `NetGate`, `NetPause`, `DetectPace` | `NetPause.kt` (проводка: `ServiceNetwork.kt` `pauseIfNoNetwork`, `refuseManualWithoutNetwork`) |
+| Цвет, значок и заголовок уведомления, плитки и виджета (только по фазе и `VpnSub`, без разбора текста) | `NotifyTone` | `NotifyTone.kt` |
+| Можно ли начинать определение режима (идёт ли прежнее, было ли предупреждение о сети), сбрасывает ли сбой связи рост интервала | `DetectGate` | `DetectGate.kt`, `ModeDetector.kt` |
+| Очередь загрузок по хосту и повтор после 429 (gitverse.ru) | `HostPacing` | `HostPacing.kt`, `Collector.kt` |
+| Экономия на мобильной сети с выключенным экраном: сколько серверов в авто-перепроверке, пауза до повторной проверки связи | `MobileEconomy` | `MobileEconomy.kt`, `Recheck.kt`, `ServiceHealth.kt` |
+| Счётчики своих запросов за час, строки `RADIO:` `BATT:` `SCREEN:` | `RadioCounter`, `RadioLog` | `RadioCounter.kt`, `RadioLog.kt` |
+| Смена сервера в белых списках: порядок поиска (работавшие → российские → остальные), ранний признак «закрыто зарубежное», узкий повтор, тишина проверки связи на мёртвом сервере, перепроверка после поиска, что не входит в суточный лимит | `WhiteOrder`, `EarlySign`, `NarrowPlan`, `DeadWait`, `SearchRecheck`, `BudgetPolicy` | `WhiteSearch.kt`, `SearchPool.kt`, `ServiceFailover.kt`, `ServiceHealth.kt`, `ServerSearch.kt` |
+| Показывать ли предупреждение о потере исключения из оптимизации батареи (уведомление раз в сутки, строка на главном) | `BatteryNotice` | `BatteryNotice.kt`, `BgLimitsProbe.kt`, `HomeScreen.kt` |
+| Что входит в полный снимок, безопасность путей zip, манифест с суммами, принять или отказать (версия, формат, Full↔Lite), настройки `prefs.txt` | `Snapshot` | `Snapshot.kt` (чистая логика), `SnapshotIO.kt` (создание и замена данных), `SettingsBackup.kt` |
+| У каких серверов скорость известна в этой сети (свежая сутки), кого домерить, когда можно мерить в фоне, суточный лимит трафика замеров, пауза после неудачных поисков, суточная строка `SPEED:` | `SpeedBook` | `SpeedBook.kt` (чистая логика), `SpeedFill.kt`, `ServiceSlow.kt`, `ServiceSpeed.kt`, `ServiceMonitors.kt` |
+| Кнопка «Медленно»: сеть медленная или сервер, на какой из уже измеренных перейти, метка «медленный в этой сети» | `SlowVerdict`, `SlowMarks` | `SlowVerdict.kt`, `ServiceSlow.kt` |
 | Писать ли результат проверки обхода, если сеть сменилась за время проверки | `BypassGuard` | `BypassGuard.kt`, `DirectProbe.kt` |
 | «Нет интернета» или «закрыты зарубежные адреса» (российские открывались в этой сети) | `OfflineVerdict` | `OfflineVerdict.kt`, `ModeDetector.kt` |
 | Сервер выбыл на время (страйки, 24 ч) | `Quarantine` | `Quarantine.kt` |
@@ -23,6 +34,14 @@
 | Проверка целей, план маршрутов | `TargetVerifier`, `PlanBuilder` | `TargetPlan.kt` |
 | Путь загрузки источника (напрямую / через VPN) в одном сборе; контрольная проверка VPN перед отказом от него и повторная через 15 с, пока путь закрыт; повтор источников после возврата VPN | `FetchRoute` | `FetchRoute.kt`, использует `Collector.fetchWithRetry` |
 | Открывается ли цель «мимо VPN» в текущей сети | `DirectLearn` (ключ `T:id`, по сетям), проверяет `DirectProbe`, применяет `PlanBuilder.routes(directBlocked)` | `DirectLearn.kt`, `DirectProbe.kt`, `TargetPlan.kt`, `PhoenixVpn.currentRoutes` |
+| Запас серверов на цель (5–10 свежих), новая цель — 30–50 лучших; витринные сервисы и значки в строке сервера (шаг 39) | `TargetQuota`, `ServiceShowcase` | `TargetQuota.kt`, применяют `TargetsWorker.kt`, `AutoServices.kt`, `ServersScreen.kt`, `ServerChoice.kt` |
+| Страны выхода, закрытые для сайта «не поддерживается в регионе» (на сутки); не больше 2 автосмен ради сервиса за 15 минут | `RegionMemory` (+ `region_blocked.tsv`), `AutoVetoGate` | `TargetQuota.kt`, `GoogleDiag.kt`, применяют `ServiceOrder.kt`, `ServiceDiag.kt`, `ServiceSmart.kt`, `ServiceFailover.kt` |
+| Предупреждение «в белых нет рабочих серверов» по числам итога перепроверки | `WhiteEmpty`, `RecheckOutcome` | `TargetQuota.kt`, применяет `Recheck.kt` |
+| Очередь источников и порядок режимов при сборе; запас белых раз в сутки; «проверенные в белых» (шаг 38) | `CollectPlan`, `WhiteReserve` (+ `proven_whitelist.txt`) | `CollectPlan.kt`, применяют `Scheduler.kt`, `Collector.kt`, `Recheck.kt` |
+| Какие конфиги берёт перепроверка режима (режимы не смешиваются) | `RecheckScope` | `RecheckScope.kt`, применяет `Recheck.kt` |
+| Когда общую проверку прервать для целей («перелом») | `RecheckBreak` | `RecheckBreak.kt`, применяет `Recheck.kt` |
+| Источники с долей живых ниже 3 % три круга подряд уходят в конец очереди | `LowShare` (+ `source_low_share.tsv`) | `LowShare.kt`, применяют `Recheck.kt`, `SourcesScreen.kt` |
+| Первый запуск: карточка целей, итог, ход сбора | `OnboardTargets`, `OnboardResult`, `OnboardCollect` | `OnboardPlan.kt`, применяет `OnboardingScreen.kt` |
 | Какие конфиги прошлого пула переносить в новый сбор (не мёртвые; источник ещё в списке) | `CarryOver` (+ `carry_sources.tsv` «конфиг → источник») | `CarryOver.kt`, применяет `Collector.kt` |
 | Причина кода 0 у источника (класс ошибки, время, байты) для строки `FAIL` | `FetchFailure` | `FetchRoute.kt`, вызывает `Collector.kt` |
 | Какие корневые сертификаты доверены в Lite (системные + ISRG X1/X2 с проверкой отпечатка) и чей издатель назван в ошибке TLS | `TlsRoots` | `TlsRoots.kt`, ставит `LiteEnv.installTls` |

@@ -30,7 +30,7 @@ object SpeedRunner {
                 } catch (_: Exception) {
                     null
                 }
-                if (result != null) return result
+                if (result != null) { RadioLog.add(RadioCounter.Kind.SPEED, bytes = result.bytes); return result }
             }
             null
         } catch (_: Throwable) {

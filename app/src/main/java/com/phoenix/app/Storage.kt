@@ -31,6 +31,9 @@ class Storage(context: Context, val mode: Mode = Mode.read(context.applicationCo
     /** Цели (приложения и сайты) с их запасными серверами. */
     val targetsFile = File(base, "targets.tsv")
     val missFile = File(base, "target_miss.tsv")
+    /** Скорость серверов по сетям (сервер, сеть, Мбит/с, время) и трафик замеров за сутки: см. [SpeedBook]. */
+    val speedNetFile = File(base, "speed_net.tsv")
+    val speedDayFile = File(base, "speed_day.tsv")
     val statsFile = File(base, "usage_stats.tsv")
     val vetoFile = File(base, "service_veto.tsv")
     val sourceScheduleFile = File(base, "source_schedule.tsv")
@@ -147,6 +150,14 @@ class Storage(context: Context, val mode: Mode = Mode.read(context.applicationCo
 
     /** Когда каждый конфиг последний раз приходил из источника (для срока переноса, см. [CarryOver]). */
     val carrySeenFile = File(base, "carry_seen.tsv")
+    /** Страны выхода, из которых сервис ответил «не поддерживается в регионе» (на сутки), шаг 39. */
+    val regionFile = File(base, "region_blocked.tsv")
+
+    /** «Проверенные в белых»: ключи конфигов, которые хоть раз работали в режиме белых; по возрасту не удаляются (шаг 38, п. 7). */
+    val provenFile = File(base, "proven_whitelist.txt")
+
+    /** Серии «доля живых ниже 3 %» по источникам (шаг 38, п. 8): источник → сколько проверок подряд. */
+    val lowShareFile = File(base, "source_low_share.tsv")
     /** Из какого источника пришёл конфиг пула («ключ\tадрес источника»): нужно, чтобы не переносить конфиги удалённых источников. */
     val carrySourcesFile = File(base, "carry_sources.tsv")
 

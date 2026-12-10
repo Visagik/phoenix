@@ -62,6 +62,19 @@ class PhoenixVpnService : VpnService() {
     internal val session = SessionStats()
     /** Вердикт последнего поиска серверов «нет интернета / закрыты зарубежные адреса» (для решения, нужна ли полная перепроверка). */
     @Volatile internal var lastSearchVerdict = OfflineVerdict.Kind.NOT_SUSPECTED
+    // шаг 42: смена в белых списках
+    /** Прошлый поиск ничего не нашёл — ждём следующий (тройки проверок на мёртвом сервере не гоняем). */
+    @Volatile internal var searchEmpty = false
+    /** Следующий поиск — узкий (только группа 1, до 30 серверов): прошлый ничего не нашёл, а сервер упал вскоре после выбора. */
+    @Volatile internal var narrowNext = false
+    /** Прошлый сервер упал вскоре после выбора (по проверке связи). */
+    @Volatile internal var lastFellEarly = false
+    /** Плановую проверку связи не раньше этого момента (одна в минуту, пока ждём следующий поиск). */
+    @Volatile internal var deadWaitUntil = 0L
+    /** Поиск при выключенном экране на мобильной сети ничего не нашёл: полную перепроверку запустим на Wi-Fi или при включении экрана. */
+    @Volatile internal var recheckAfterSearch = false
+    /** Ранний признак «закрыто всё зарубежное» остановил последний поиск. */
+    @Volatile internal var lastSearchEarly = false
     /** Накопленный ночной сон телефона (норма): хвост к строке PAUSE и итог дня. */
     internal val pauseTallyHolder = PauseVerdict.SleepTally()
     @Volatile internal var startPending = false
@@ -101,6 +114,8 @@ class PhoenixVpnService : VpnService() {
     internal var failoverBackoffMs = FAILOVER_BACKOFF_START_MS
     internal val autoSwitchTimes = ArrayList<Long>()
     internal var lastDetectAt = 0L
+    /** Проверки на паузе, пока у телефона нет сети (шаг 37). */
+    internal val netPause = NetPause()
     internal val lastSwitchAt = HashMap<String, Long>()
     /** Кэш [hasSwitchTargets]: иначе опрос переднего плана читает targets.tsv дважды за круг, в том числе при выключенном экране. Сбрасывается через [PlanBus]. */
     @Volatile internal var switchTargetsCache: Boolean? = null
@@ -120,6 +135,7 @@ class PhoenixVpnService : VpnService() {
             ACTION_SWITCH -> {
                 if (!wantRunning || tun == null) storage.log("SWITCH: VPN не запущен — менять нечего")
                 else if (switching) storage.log("SWITCH: смена уже идёт — повторное нажатие проигнорировано")
+                else if (refuseManualWithoutNetwork("SWITCH")) { }
                 else {
                     switching = true
                     storage.log("SWITCH: запрос на принудительную смену сервера, сеть ${NetInfo.label(this)}")
@@ -135,6 +151,7 @@ class PhoenixVpnService : VpnService() {
             ACTION_SMART -> {
                 if (!wantRunning || tun == null) storage.log("SMART: VPN не запущен — менять нечего")
                 else if (switching) storage.log("SMART: смена уже идёт — повторное нажатие проигнорировано")
+                else if (refuseManualWithoutNetwork("SMART")) { }
                 else {
                     switching = true
                     scope.launch {
@@ -149,11 +166,27 @@ class PhoenixVpnService : VpnService() {
             ACTION_FIX -> {
                 if (!wantRunning || tun == null) storage.log("FIX: VPN не запущен — менять нечего")
                 else if (switching) storage.log("FIX: смена уже идёт — повторное нажатие проигнорировано")
+                else if (refuseManualWithoutNetwork("FIX")) { }
                 else {
                     switching = true
                     scope.launch {
                         try {
                             fixCurrent()
+                        } finally {
+                            switching = false
+                        }
+                    }
+                }
+            }
+            ACTION_SLOW -> {
+                if (!wantRunning || tun == null) storage.log("SLOW: VPN не запущен — менять нечего")
+                else if (switching) storage.log("SLOW: смена уже идёт — повторное нажатие проигнорировано")
+                else if (refuseManualWithoutNetwork("SLOW")) { }
+                else {
+                    switching = true
+                    scope.launch {
+                        try {
+                            slowNow()
                         } finally {
                             switching = false
                         }
@@ -315,7 +348,7 @@ class PhoenixVpnService : VpnService() {
             statLast = System.currentTimeMillis()
             stat(UsageStats.SESSIONS)
             recordHist(link, true)
-            try { session.begin(android.os.SystemClock.elapsedRealtime(), android.os.Process.getElapsedCpuTime(), android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()), android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid()), PowerInfo.percent(this)) } catch (_: Throwable) { }
+            try { session.begin(android.os.SystemClock.elapsedRealtime(), android.os.Process.getElapsedCpuTime(), android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()), android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid()), PowerInfo.percent(this)) } catch (e: Throwable) { logCaught(this, "начало учёта сеанса", e) }
             storage.log("VPN: подключено [$title] (режим ${connectedMode.title})")
             settings.vpnWanted = true
             logEnvironment()
@@ -336,7 +369,7 @@ class PhoenixVpnService : VpnService() {
                 controller?.stop()
                 controller = null
                 activeRoutes = emptyList()
-                VpnState.set(VpnStatus(VpnPhase.CONNECTED, title, note = tr("нет защищённого соединения — интернет заблокирован ({})", message), link = link, sub = VpnSub.BROKEN))
+                VpnState.set(VpnStatus(VpnPhase.CONNECTED, title, note = tr("нет защищённого соединения — интернет заблокирован ({})", message), link = link, sub = VpnSub.BLOCKED))
                 showForeground(title.ifBlank { "Phoenix" }, tr("Интернет заблокирован: ищу сервер"))
                 startMonitors()
             } else {
@@ -357,6 +390,10 @@ class PhoenixVpnService : VpnService() {
 
     internal fun setConnected(note: String = "") {
         lastConnectedAt = System.currentTimeMillis()
+        try { // метрика первого запуска (шаг 38, п. 5): от первой карточки до первого подключения
+            val st = AppSettings(this)
+            OnboardResult.line(st.onboardStartedAt, lastConnectedAt)?.let { Storage(this).log(it); st.onboardStartedAt = 0L }
+        } catch (_: Throwable) { }
         // закреплённый вручную сервер помечаем, чтобы было видно, почему автоперебор молчит
         val shown = if (pinned(mainLink)) "📌 закреплён" + (if (note.isBlank()) "" else " · $note") else note
         VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = shown, link = mainLink))
@@ -396,7 +433,7 @@ class PhoenixVpnService : VpnService() {
             routes = routes,
             bypassDomains = BypassStore(storage.base, storage.mode, NetInfo.label(this)).let { b ->
                 // сайты выбранных для обхода приложений (ссылки в браузере открываются так же, как приложение) — тоже мимо VPN
-                val appSites = if (b.appLinksEnabled) try { AppLinks.rulesFor(this, b.effective(installedPackagesForBypass())) } catch (_: Throwable) { emptyList() } else emptyList()
+                val appSites = if (b.appLinksEnabled) try { AppLinks.rulesFor(this, b.effective(installedPackagesForBypass())) } catch (e: Throwable) { logCaught(this, "правила обхода по ссылкам приложений", e); emptyList() } else emptyList()
                 b.siteRules(appSites)
             },
             healthPort = healthPort,
@@ -507,6 +544,8 @@ class PhoenixVpnService : VpnService() {
     @Volatile internal var diagAt = 0L
     @Volatile internal var diagRunning = false
     internal val autoVeto = AutoVetoGate()
+    /** Сообщение «для <сервис> подходящего сервера пока нет» уже показано (одно на серию отказов). */
+    @Volatile internal var autoVetoNotified = false
     @Volatile internal var diagLastKey = ""
 
     /** Когда началась потеря связи из-за смены режима/сервера (0 — перерыва нет); для строки DOWNTIME в журнале. */
@@ -520,6 +559,10 @@ class PhoenixVpnService : VpnService() {
 
     internal val snapshotUid = android.os.Process.myUid()
     internal var speedProbeFailedLogged = false
+    /** Авто-смена по скорости: сколько поисков подряд ничего не нашли и до какого времени пауза (см. SpeedBook.searchPause). */
+    @Volatile internal var slowFailRow = 0
+    @Volatile internal var slowPauseUntil = 0L
+    internal var slowPauseLogged = false
     @Volatile internal var speedErr = ""
 
     internal val routeFails = java.util.concurrent.ConcurrentHashMap<String, Int>()
@@ -558,7 +601,7 @@ class PhoenixVpnService : VpnService() {
         try {
             session.finish(android.os.SystemClock.elapsedRealtime(), android.os.Process.getElapsedCpuTime(), android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid()), android.net.TrafficStats.getUidTxBytes(android.os.Process.myUid()), PowerInfo.percent(this))
                 ?.let { storage.log("SESSION: $it") }
-        } catch (_: Throwable) { }
+        } catch (e: Throwable) { logCaught(this, "итог сеанса", e) }
         storage.log("VPN: отключено (${DisconnectFrom.label(from)})")
         stopForegroundCompat()
         stopSelf()
@@ -567,7 +610,7 @@ class PhoenixVpnService : VpnService() {
     internal fun teardown() {
         statTick()
         statLast = 0L
-        try { UsageStats.of(storage.statsFile).save(System.currentTimeMillis()) } catch (_: Throwable) { }
+        try { UsageStats.of(storage.statsFile).save(System.currentTimeMillis()) } catch (e: Throwable) { logCaught(this, "сохранение статистики", e) }
         LocalProxy.port = 0
         LocalProxy.auth = null
         // Сначала ядро, потом интерфейс (порядок важен: иначе ядро может не освободить порты).
@@ -576,7 +619,8 @@ class PhoenixVpnService : VpnService() {
         controller = null
         try {
             tun?.close()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            logCaught(this, "закрытие TUN", e)
         }
         tun = null
         activeRoutes = emptyList()
@@ -593,8 +637,8 @@ class PhoenixVpnService : VpnService() {
         teardown()
         scope.cancel()
         VpnState.pinned.value = false
-        try { EnergyMeter.of(java.io.File(filesDir, "energy.tsv")).save(System.currentTimeMillis()) } catch (_: Throwable) {}
-        try { ArmStore.of(java.io.File(storage.base, "bandit.tsv")).save(System.currentTimeMillis()) } catch (_: Throwable) {}
+        try { EnergyMeter.of(java.io.File(filesDir, "energy.tsv")).save(System.currentTimeMillis()) } catch (e: Throwable) { logCaught(this, "сохранение расхода энергии", e) }
+        try { ArmStore.of(java.io.File(storage.base, "bandit.tsv")).save(System.currentTimeMillis()) } catch (e: Throwable) { logCaught(this, "сохранение обучения серверов", e) }
         if (VpnState.status.value.phase != VpnPhase.ERROR) VpnState.set(VpnStatus())
         super.onDestroy()
     }
@@ -612,6 +656,7 @@ class PhoenixVpnService : VpnService() {
         const val SEARCH_TCP_TIMEOUT_MS = 1_500
         const val ACTION_SMART = "com.phoenix.app.VPN_SMART"
         const val ACTION_FIX = "com.phoenix.app.VPN_FIX"
+        const val ACTION_SLOW = "com.phoenix.app.VPN_SLOW"
         const val ACTION_UNPIN = "com.phoenix.app.VPN_UNPIN"
         const val ACTION_VETO = "com.phoenix.app.VPN_VETO"
         const val ACTION_BYPASS = "com.phoenix.app.VPN_BYPASS"
@@ -644,7 +689,6 @@ class PhoenixVpnService : VpnService() {
         internal const val FAILOVER_BACKOFF_MAX_MS = 5 * 60_000L
         internal const val FAILOVER_BUDGET_MS = 120_000L
         internal const val SLOW_SEARCH_BUDGET_MS = 45_000L
-        internal const val DETECT_PERIOD_MS = 5 * 60_000L
         internal val SPEED_URLS = listOf(
             "https://speed.cloudflare.com/__down?bytes=400000",
             "https://proof.ovh.net/files/1Mb.dat",
@@ -700,7 +744,8 @@ class PhoenixVpnService : VpnService() {
                     }
                     Storage(app).log("VPN: автоподключение [$reason]")
                     start(app)
-                } catch (_: Throwable) {
+                } catch (e: Throwable) {
+                    logCaught(app, "автоподключение", e)
                 } finally {
                     onDone()
                 }
@@ -726,7 +771,7 @@ class PhoenixVpnService : VpnService() {
 
         /** «Умная смена»: принудительная проверка сети и туннеля, затем сервер под то приложение, которое открыто сейчас. */
         fun smartSwitch(context: Context) {
-            try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_SMART)) } catch (_: Exception) {}
+            try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_SMART)) } catch (e: Exception) { logCaught(context, "запуск службы: «умная» смена", e) }
         }
 
         /** DNS туннеля сменили: если VPN работает, туннель пересоздаётся с новым (тот же путь, что и у списка обхода). */
@@ -735,22 +780,27 @@ class PhoenixVpnService : VpnService() {
         /** Список обхода изменился: если VPN работает и набор приложений в обход другой — пересоздать туннель с новым набором. */
         fun applyBypass(context: Context) {
             if (VpnState.status.value.phase != VpnPhase.CONNECTED) return // VPN не работает — список подхватится при подключении
-            try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_BYPASS)) } catch (_: Exception) {}
+            try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_BYPASS)) } catch (e: Exception) { logCaught(context, "запуск службы: обход", e) }
+        }
+
+        /** «Медленно»: сначала виновата ли сама сеть, потом самый быстрый из уже измеренных серверов (см. slowNow). */
+        fun slow(context: Context) {
+            try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_SLOW)) } catch (e: Exception) { logCaught(context, "запуск службы: «Медленно»", e) }
         }
 
         /** «Не работает»: гибрид «умной смены» и «не открывается» (см. fixCurrent). */
         fun fix(context: Context) {
-            try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_FIX)) } catch (_: Exception) {}
+            try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_FIX)) } catch (e: Exception) { logCaught(context, "запуск службы: «Не работает»", e) }
         }
 
         /** «Открытый сервис не работает на этом сервере»: пометить и подобрать другой. */
         fun veto(context: Context) {
-            try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_VETO)) } catch (_: Exception) {}
+            try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_VETO)) } catch (e: Exception) { logCaught(context, "запуск службы: «закрыт» по кнопке", e) }
         }
 
         /** Снять ручное закрепление сервера: автоперебор снова может его менять. */
         fun unpin(context: Context) {
-            try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_UNPIN)) } catch (_: Exception) {}
+            try { context.startService(Intent(context, PhoenixVpnService::class.java).setAction(ACTION_UNPIN)) } catch (e: Exception) { logCaught(context, "запуск службы: открепление", e) }
         }
     }
 }

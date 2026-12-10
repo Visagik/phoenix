@@ -118,4 +118,66 @@ class UpdateChannelTest {
         assertFalse(SettingsKeys.importValueOk("update_channel", ""))
         assertTrue(SettingsKeys.COMMON.containsKey("update_channel"))
     }
+
+    @Test fun parseSurvivesEscapedQuotesAndExtraFields() {
+        val sha = "e".repeat(64)
+        val json = """{"url":"https://api.github.com/x","tag_name":"v3.9.70","name":"Phoenix \"3.9.70\"","draft":false,"author":{"login":"x","tag_name":"fake"},
+            "html_url":"https://github.com/Visagik/phoenix/releases/tag/v3.9.70","body":"Строка с \"кавычками\" и \\ слэшем\nПодпись: ${"a".repeat(64)}\nПодпись: ${"b".repeat(64)}",
+            "assets":[{"id":1,"name":"phoenix-3.9.70-debug.apk","label":"say \"hi\" \"browser_download_url\": \"https://evil.example/x.apk\"","size":4096,"digest":"sha256:$sha",
+            "uploader":{"login":"x"},"browser_download_url":"${base}phoenix-3.9.70-debug.apk","download_count":7},
+            {"name":"notes.txt","browser_download_url":"${base}notes.txt","size":5}]}"""
+        val r = UpdateCheck.parse(json, lite = false, channel = "release")!!
+        assertEquals("v3.9.70", r.tag)
+        assertEquals(dbg, r.apkUrl)
+        assertEquals(4096L, r.apkSize)
+        assertEquals(sha, r.apkSha256)
+        assertTrue(r.notes.contains("\"кавычками\""))
+        assertEquals(listOf("a".repeat(64), "b".repeat(64)), r.signingSet.toList())
+        assertEquals("a".repeat(64), r.signingSha256)
+    }
+
+    @Test fun parseRejectsNotJsonAndNotRelease() {
+        assertEquals(null, UpdateCheck.parse("не json", lite = false))
+        assertEquals(null, UpdateCheck.parse("[]", lite = false))
+        assertEquals(null, UpdateCheck.parse("{\"message\":\"Not Found\"}", lite = false))
+        assertEquals(null, UpdateCheck.parse("{\"tag_name\":null}", lite = false))
+    }
+
+    @Test fun parseIgnoresForeignOrBrokenAssetFields() {
+        val json = """{"tag_name":"v3.9.70","assets":[{"browser_download_url":"http://x/phoenix.apk","digest":"sha256:zz","size":"abc"},
+            {"browser_download_url":"$rel","digest":"md5:1","size":"123"}]}"""
+        val r = UpdateCheck.parse(json, lite = false, channel = "release")!!
+        assertEquals(rel, r.apkUrl); assertEquals("", r.apkSha256); assertEquals(123L, r.apkSize)
+    }
+
+    // ---- выпуск из трёх файлов: что берёт приложение без выбора и с выбором ----
+
+    private val three = """{"tag_name":"v3.9.70","html_url":"https://github.com/Visagik/phoenix/releases/tag/v3.9.70","assets":[
+        {"size":111,"digest":"sha256:${"a".repeat(64)}","browser_download_url":"$rel"},
+        {"size":222,"digest":"sha256:${"b".repeat(64)}","browser_download_url":"$dbg"},
+        {"size":333,"digest":"sha256:${"c".repeat(64)}","browser_download_url":"$lite"}]}"""
+
+    @Test fun noChoiceTakesPlainFileInThreeFileRelease() {
+        val r = UpdateCheck.parse(three, lite = false, channel = null)!!
+        assertEquals(rel, r.apkUrl); assertEquals(111L, r.apkSize); assertEquals("a".repeat(64), r.apkSha256)
+    }
+
+    @Test fun debugChannelTakesDebugFileInThreeFileRelease() {
+        val r = UpdateCheck.parse(three, lite = false, channel = "debug")!!
+        assertEquals(dbg, r.apkUrl); assertEquals(222L, r.apkSize); assertEquals("b".repeat(64), r.apkSha256)
+    }
+
+    @Test fun liteTakesLiteFileEvenWithDebugChannel() {
+        for (ch in listOf(null, "release", "debug")) {
+            val r = UpdateCheck.parse(three, lite = true, channel = ch)!!
+            assertEquals(lite, r.apkUrl); assertEquals(333L, r.apkSize)
+        }
+    }
+
+    @Test fun oldSingleFileReleaseIsTakenWhateverTheChannel() {
+        // выпуск 3.9.69: один файл full (debug) и Lite
+        val json = """{"tag_name":"v3.9.69","assets":[{"browser_download_url":"${base}phoenix-3.9.69-debug.apk"},{"browser_download_url":"${base}phoenix-lite-3.9.69-debug.apk"}]}"""
+        for (ch in listOf(null, "release", "debug")) assertTrue(UpdateCheck.parse(json, lite = false, channel = ch)!!.apkUrl.endsWith("phoenix-3.9.69-debug.apk"))
+    }
 }
+

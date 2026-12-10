@@ -68,6 +68,7 @@ object SettingsKeys {
      * роняет тест.
      */
     val NOT_IN_BACKUP: Map<String, String> = mapOf(
+        "battery_exempt_ever" to "служебная отметка: исключение из оптимизации батареи было (зависит от телефона)", "battery_notice_at" to "служебная отметка времени уведомления",
         "alarm_at" to "служебная отметка будильника", "alarm_exact" to "служебная отметка: точные будильники зависят от телефона",
         "auto_backup_at" to "служебная отметка времени автокопии", "dns_trial_at" to "служебная отметка пробы DNS",
         "dns_trial_prev" to "служебная отметка пробы DNS", "last_attempt_at" to "журнал запусков", "last_detect" to "результат последнего определения",
@@ -75,7 +76,7 @@ object SettingsKeys {
         "last_recheck_at" to "служебная отметка", "last_result" to "журнал запусков", "last_success_at" to "служебная отметка сбора",
         "last_targets_at" to "служебная отметка", "last_title" to "последний выбранный сервер", "last_trigger" to "журнал запусков",
         "manual_mode_at" to "ручной выбор режима привязан к сети и времени", "manual_mode_net" to "ручной выбор режима привязан к сети и времени",
-        "onboarding_seen" to "служебная отметка показа", "whats_new_seen" to "служебная отметка показа",
+        "onboarding_seen" to "служебная отметка показа", "onboard_started_at" to "служебная отметка: метрика первого запуска", "white_reserve_at" to "служебная отметка запаса белых", "white_warn_at" to "служебная отметка уведомления", "low_share_day" to "служебная отметка серий источников", "whats_new_seen" to "служебная отметка показа",
         "update_apk_sha" to "служебное: обновление", "update_apk_size" to "служебное: обновление", "update_apk_url" to "служебное: обновление",
         "update_checked_at" to "служебное: обновление", "update_notified" to "служебное: обновление", "update_reinstall" to "служебное: обновление",
         "vpn_restart_times" to "служебный счётчик перезапусков VPN", "kill_ts" to "служебная отметка: плашка «система убила процесс»",

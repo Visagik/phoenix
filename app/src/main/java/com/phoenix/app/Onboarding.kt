@@ -6,7 +6,7 @@ package com.phoenix.app
  */
 object Onboarding {
     /** Номер последней версии набора шагов; при добавлении шага увеличить и задать ему since = новое число. */
-    const val VERSION = 3
+    const val VERSION = 4
 
     enum class Step(val since: Int) {
         WELCOME(1),
@@ -18,6 +18,8 @@ object Onboarding {
         /** «Доступ к данным об использовании»: без него не работает переключение сервера при открытии приложения. */
         USAGE(2),
         SERVERS(1),
+        /** «Что открывать через Phoenix?»: готовые галочки Telegram, YouTube, ChatGPT/Claude, Discord; можно пропустить (пропуск = пройдена). */
+        TARGETS(4),
         /** «Какую версию получать?»: обычная или для тестировщиков. Только full; пройден, когда вариант выбран. Для тех, кто прошёл версию 2, это единственный новый шаг. */
         CHANNEL(3),
         /** Финальная карточка: «свой сервер для приложений» и раздел «Фишки». Для тех, кто прошёл версию 1, это единственный новый шаг. */
@@ -39,6 +41,8 @@ object Onboarding {
         val lite: Boolean = false,
         /** Вариант версии для обновлений уже выбран (`AppSettings.updateChannel != null`). */
         val channelChosen: Boolean = true,
+        /** Первый запуск уже идёт (первая карточка показана, `onboardStartedAt > 0`): серверы, скачанные в фоне, не отменяют обучение. */
+        val inProgress: Boolean = false,
     )
 
     /** Шаг уже не нужен: право выдано, шаг не относится к этому телефону или серверы уже есть. «Приветствие» не выполняется никогда. */
@@ -50,7 +54,8 @@ object Onboarding {
         Step.ALARMS -> !env.exactRelevant || env.exactOk
         Step.AUTOSTART -> !env.autostartRelevant || env.autostartConfirmed
         Step.USAGE -> env.usageGranted
-        Step.SERVERS -> env.hasServers
+        Step.SERVERS -> env.hasServers && !env.inProgress // идущий первый запуск: карточка нужна, чтобы показать ход сбора
+        Step.TARGETS -> false
         Step.CHANNEL -> env.lite || env.channelChosen
         Step.TIPS -> false
     }
@@ -61,7 +66,7 @@ object Onboarding {
      * Если кроме приветствия показывать нечего, онбординг не нужен.
      */
     fun steps(seen: Int, env: Env, force: Boolean = false): List<Step> {
-        if (!force && (seen >= VERSION || (seen == 0 && env.hasServers))) return emptyList()
+        if (!force && (seen >= VERSION || (seen == 0 && env.hasServers && !env.inProgress))) return emptyList()
         val list = Step.entries.filter { (force || it.since > seen) && !satisfied(it, env) }
         return if (!force && list.none { it != Step.WELCOME }) emptyList() else list
     }

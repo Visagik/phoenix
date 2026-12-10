@@ -220,7 +220,10 @@ fun LogPage(vm: MainViewModel) {
     val ioScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { withContext(Dispatchers.IO) { MemInfo.log(context, "открыт журнал") } }
-    LaunchedEffect(tick) { all = withContext(Dispatchers.IO) { vm.logLines("", 40_000) } }
+    // шаг 40, п. 8: раньше читались сразу все 40 000 строк (до 5 МБ файла ×2 режима) — вместе с разбором это давало ~349 МБ процесса.
+    // Теперь окно из последних строк; «Старее» расширяет его, «В файл» читает нужный объём в момент сохранения.
+    var window by remember { mutableStateOf(LogWindow.FIRST) }
+    LaunchedEffect(tick, window) { all = withContext(Dispatchers.IO) { vm.logLines("", window) } }
     // фильтр по суткам журнала (до 40 000 строк, регулярки) и разбор последних строк — не в основном потоке, с паузой после ввода
     val view by produceState(LogView.EMPTY, all, group, query, problemsOnly) {
         if (query.isNotEmpty()) delay(300)
@@ -266,7 +269,9 @@ fun LogPage(vm: MainViewModel) {
                 ioScope.launch {
                     val ok = try {
                         withContext(Dispatchers.IO) {
-                            val part = if (dayOnly) Diagnostics.since(lines, java.time.OffsetDateTime.now().minusHours(24).toString()) else lines
+                            // окно на экране короче журнала: для файла читаем столько, сколько нужно (за 24 часа — до 40 000 строк)
+                            val src = if (window >= LogWindow.MAX) lines else LogView.build(vm.logLines("", LogWindow.MAX), group, query, problemsOnly).lines
+                            val part = if (dayOnly) Diagnostics.since(src, java.time.OffsetDateTime.now().minusHours(24).toString()) else src
                             val full = part.joinToString("\n") { Diagnostics.pretty(it) }
                             full.isNotEmpty() && Exporter.saveToDownloads(context, if (dayOnly) "phoenix-log-24h.txt" else "phoenix-log.txt", Diagnostics.redact(full))
                         }
@@ -279,6 +284,9 @@ fun LogPage(vm: MainViewModel) {
             }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
             OutlinedButton(onClick = { tick++ }) { Text(tr("Обновить")) }
+            if (LogWindow.canGrow(window, all.size)) {
+                OutlinedButton(onClick = { window = LogWindow.next(window) }, modifier = Modifier.padding(start = 6.dp)) { Text(tr("Старее")) }
+            }
             Spacer(Modifier.weight(1f))
             Box {
                 TextButton(onClick = { menu = true }) { Text("⋮", style = MaterialTheme.typography.titleLarge) }

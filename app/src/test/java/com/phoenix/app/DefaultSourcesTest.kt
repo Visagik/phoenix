@@ -14,8 +14,8 @@ class DefaultSourcesTest {
     }
 
     @Test fun listsPerMode() {
-        assertEquals(12, DefaultSources.forMode(Mode.BLACKLIST).size)
-        assertEquals(40, DefaultSources.forMode(Mode.WHITELIST).size)
+        assertEquals(16, DefaultSources.forMode(Mode.BLACKLIST).size)
+        assertEquals(41, DefaultSources.forMode(Mode.WHITELIST).size)
         assertEquals(DefaultSources.WHITE.size, DefaultSources.WHITE.toSet().size)
         assertTrue(DefaultSources.WHITE.none { DefaultSources.isExcluded(it) })
         assertTrue(DefaultSources.BLACK.all { it.startsWith("https://") })

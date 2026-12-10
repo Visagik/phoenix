@@ -16,6 +16,6 @@ class NotifyRefreshTest {
 
     @Test
     fun fixingNoteIsYellowAtOnce() {
-        assertEquals(NotifyTone.YELLOW, NotifyTone.of(true, false, "разбираюсь, что не работает…"))
+        assertEquals(NotifyTone.YELLOW, NotifyTone.of(VpnPhase.CONNECTED, VpnSub.SEARCHING))
     }
 }

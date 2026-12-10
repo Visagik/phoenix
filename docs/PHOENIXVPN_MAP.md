@@ -736,7 +736,7 @@ JNI/нативное: `XrayCore.*`, `Controller.start/stop`, `reloadCore`, `quic
 
 ### Что учесть при переносе
 
-- Константы `companion` без префикса в расширении не видны: писать `PhoenixVpnService.X` (или импорт). Это `DETECT_PERIOD_MS`, `FOREGROUND_PERIOD_MS`, `IDLE_PERIOD_MS`, `ROUTE_WATCH_FIRST_MS`, `ROUTE_WATCH_PERIOD_MS`, `SPEED_PERIOD_MS` (шаг 2); `TARGETS_AFTER_REBUILD_SEC`, `DETECT_GAP_MS`, `WHITELIST_CONFIRM_MS` (шаг 3).
+- Константы `companion` без префикса в расширении не видны: писать `PhoenixVpnService.X` (или импорт). Это `FOREGROUND_PERIOD_MS`, `IDLE_PERIOD_MS`, `ROUTE_WATCH_FIRST_MS`, `ROUTE_WATCH_PERIOD_MS`, `SPEED_PERIOD_MS` (шаг 2); `TARGETS_AFTER_REBUILD_SEC`, `DETECT_GAP_MS`, `WHITELIST_CONFIRM_MS` (шаг 3).
 - `this@PhoenixVpnService` внутри расширения станет меткой с именем функции (`this@registerNetwork` и т. п.); внутри `scope.launch` голый `this` — это корутина, не служба.
 - Переносимые функции без модификатора или `internal` — писать `internal fun PhoenixVpnService.…`; `private`-членов класса, которые пришлось бы открывать, не найдено.
 - Аннотации и KDoc переносить вместе с функцией. Часть KDoc стоит не над своей функцией (строки 1010–1019, над `quickNetState`, над `flap`) — при переносе «без изменений» это легко перепутать.

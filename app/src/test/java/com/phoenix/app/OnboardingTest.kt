@@ -13,7 +13,7 @@ class OnboardingTest {
 
     @Test fun freshPhoneGetsEverythingExceptAutostartOnPlainAndroid() {
         assertEquals(
-            listOf(Step.WELCOME, Step.VPN, Step.NOTIFICATIONS, Step.BACKGROUND, Step.ALARMS, Step.SERVERS, Step.TIPS),
+            listOf(Step.WELCOME, Step.VPN, Step.NOTIFICATIONS, Step.BACKGROUND, Step.ALARMS, Step.SERVERS, Step.TARGETS, Step.TIPS),
             Onboarding.steps(0, env()),
         )
     }
@@ -25,7 +25,7 @@ class OnboardingTest {
 
     @Test fun grantedRightsAreSkipped() {
         val s = Onboarding.steps(0, env(vpn = true, notif = true, battery = true, exact = true))
-        assertEquals(listOf(Step.WELCOME, Step.SERVERS, Step.TIPS), s)
+        assertEquals(listOf(Step.WELCOME, Step.SERVERS, Step.TARGETS, Step.TIPS), s)
     }
 
     @Test fun oldAndroidSkipsNotificationsAndAlarms() {
@@ -47,7 +47,7 @@ class OnboardingTest {
 
     @Test fun forcedRunIgnoresSavedVersionButStillSkipsGranted() {
         val s = Onboarding.steps(Onboarding.VERSION, env(vpn = true, notif = true, battery = true, exact = true, servers = true), force = true)
-        assertEquals(listOf(Step.WELCOME, Step.TIPS), s)
+        assertEquals(listOf(Step.WELCOME, Step.TARGETS, Step.TIPS), s)
     }
 
     @Test fun welcomeIsNeverSatisfied() {
@@ -55,8 +55,8 @@ class OnboardingTest {
     }
 
     @Test fun userWhoPassedVersionOneSeesOnlyTips() {
-        assertEquals(listOf(Step.TIPS), Onboarding.steps(1, env()))
-        assertEquals(listOf(Step.TIPS), Onboarding.steps(1, env(vpn = true, notif = true, battery = true, exact = true, servers = true)))
+        assertEquals(listOf(Step.TARGETS, Step.TIPS), Onboarding.steps(1, env()))
+        assertEquals(listOf(Step.TARGETS, Step.TIPS), Onboarding.steps(1, env(vpn = true, notif = true, battery = true, exact = true, servers = true)))
     }
 
     @Test fun tipsAreNeverSatisfiedAndLast() {
@@ -66,23 +66,23 @@ class OnboardingTest {
 
     @Test fun usageAccessStepComesBeforeServersAndIsSkippedWhenGranted() {
         assertEquals(
-            listOf(Step.WELCOME, Step.VPN, Step.NOTIFICATIONS, Step.BACKGROUND, Step.ALARMS, Step.USAGE, Step.SERVERS, Step.TIPS),
+            listOf(Step.WELCOME, Step.VPN, Step.NOTIFICATIONS, Step.BACKGROUND, Step.ALARMS, Step.USAGE, Step.SERVERS, Step.TARGETS, Step.TIPS),
             Onboarding.steps(0, env(usage = false)),
         )
         assertTrue(Step.USAGE !in Onboarding.steps(0, env(usage = true)))
     }
 
     @Test fun userWhoPassedVersionOneSeesUsageAndTipsWhenAccessMissing() {
-        assertEquals(listOf(Step.USAGE, Step.TIPS), Onboarding.steps(1, env(vpn = true, notif = true, battery = true, exact = true, servers = true, usage = false)))
+        assertEquals(listOf(Step.USAGE, Step.TARGETS, Step.TIPS), Onboarding.steps(1, env(vpn = true, notif = true, battery = true, exact = true, servers = true, usage = false)))
     }
 
     @Test fun channelCardIsTheOnlyNewStepForThoseWhoPassedVersionTwo() {
-        assertEquals(listOf(Step.CHANNEL), Onboarding.steps(2, Onboarding.Env(true, true, true, true, true, true, false, false, true, usageGranted = true, lite = false, channelChosen = false)))
+        assertEquals(listOf(Step.TARGETS, Step.CHANNEL), Onboarding.steps(2, Onboarding.Env(true, true, true, true, true, true, false, false, true, usageGranted = true, lite = false, channelChosen = false)))
     }
 
     @Test fun channelCardIsNotShownInLiteOrOnceChosen() {
-        assertEquals(emptyList<Step>(), Onboarding.steps(2, Onboarding.Env(true, true, true, true, true, true, false, false, true, usageGranted = true, lite = true, channelChosen = false)))
-        assertEquals(emptyList<Step>(), Onboarding.steps(2, Onboarding.Env(true, true, true, true, true, true, false, false, true, usageGranted = true, lite = false, channelChosen = true)))
+        assertEquals(listOf(Step.TARGETS), Onboarding.steps(2, Onboarding.Env(true, true, true, true, true, true, false, false, true, usageGranted = true, lite = true, channelChosen = false)))
+        assertEquals(listOf(Step.TARGETS), Onboarding.steps(2, Onboarding.Env(true, true, true, true, true, true, false, false, true, usageGranted = true, lite = false, channelChosen = true)))
         assertTrue(Onboarding.satisfied(Step.CHANNEL, Onboarding.Env(false, false, false, false, false, false, false, false, false, lite = true, channelChosen = false)))
         assertTrue(!Onboarding.satisfied(Step.CHANNEL, Onboarding.Env(false, false, false, false, false, false, false, false, false, lite = false, channelChosen = false)))
     }
@@ -91,5 +91,6 @@ class OnboardingTest {
         val s = Onboarding.steps(0, Onboarding.Env(false, true, false, false, true, false, false, false, false, channelChosen = false))
         assertEquals(listOf(Step.TIPS), s.takeLast(1))
         assertEquals(Step.CHANNEL, s[s.size - 2])
+        assertEquals(Step.TARGETS, s[s.size - 3])
     }
 }

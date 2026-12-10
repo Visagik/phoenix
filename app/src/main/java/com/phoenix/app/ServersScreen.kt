@@ -121,9 +121,12 @@ private class ServersModel(
         fun build(
             rows: List<ConfigRow>, checks: Map<String, CheckResult>, selected: List<CheckService>,
             filter: ServerFilter, sort: ServerSort, desc: Boolean?,
+            targets: List<Target> = emptyList(), known: List<CheckService> = emptyList(),
         ): ServersModel {
             val entries = rows.map { r ->
-                val e = toEntry(r, checks[keyOf(r.raw)], selected)
+                // шаг 39, п. 4: значки только сервисов целей; при цели «Весь VPN» — все проверенные на сервере
+                val c = checks[keyOf(r.raw)]
+                val e = toEntry(r, c, ServiceShowcase.shown(selected, targets, c, known))
                 e.copy(metricsText = ServerTable.metrics(e))
             }
             return ServersModel(
@@ -142,7 +145,7 @@ private class ServersModel(
 private fun RecheckLine(rechecking: Boolean, summary: String) {
     val progress by RecheckState.progress.collectAsStateWithLifecycle()
     Text(
-        (if (rechecking) "⏳ " + progress.ifBlank { tr("Перепроверяю…") } + "\n" else "") + summary,
+        (if (rechecking) "⏳ " + progress.ifBlank { tr("Перепроверяю…") } + (if (summary.isNotEmpty()) "\n" else "") else "") + summary,
         style = MaterialTheme.typography.bodyMedium,
     )
 }
@@ -171,8 +174,10 @@ fun ServersPage(vm: MainViewModel, onConnect: (ConfigRow) -> Unit) {
     val currentId = remember(vpnNow.link, vpnNow.phase) { if (vpnNow.phase == VpnPhase.CONNECTED && vpnNow.link.isNotBlank()) ConfigIdentity.key(vpnNow.link) else "" }
     // разбор ссылок, сортировка и фильтры — не в основном потоке (1500 строк: иначе прокрутка и ввод в поиске подвисают);
     // при смене данных прежний расчёт отменяется, на экране остаётся предыдущий результат
-    val model by produceState(ServersModel.EMPTY, rows, checks, selected, filter, sort, desc) {
-        value = withContext(Dispatchers.Default) { ServersModel.build(rows, checks, selected, filter, sort, desc) }
+    val targetList by vm.targets.collectAsStateWithLifecycle()
+    val allSvc by vm.allServices.collectAsStateWithLifecycle()
+    val model by produceState(ServersModel.EMPTY, rows, checks, selected, filter, sort, desc, targetList, allSvc) {
+        value = withContext(Dispatchers.Default) { ServersModel.build(rows, checks, selected, filter, sort, desc, targetList, allSvc + CheckServices.ALL) }
     }
     val entries = model.entries
     val visible = model.visible
@@ -195,7 +200,7 @@ fun ServersPage(vm: MainViewModel, onConnect: (ConfigRow) -> Unit) {
                 var menu by remember { mutableStateOf(false) }
                 val collecting by RunState.running.collectAsStateWithLifecycle()
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { RecheckLine(rechecking, ServerTable.shortSummary(entries, visible.size)) }
+                    Box(Modifier.weight(1f)) { RecheckLine(rechecking, RecheckSummary.text(rechecking, entries.count { it.checkedOnce }, ServerTable.shortSummary(entries, visible.size))) }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, contentDescription = tr("Ещё")) }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

@@ -898,3 +898,70 @@ DNS	DNS
 Журнал стал подробнее, а батарея расходуется не больше: видно, почему отключился VPN и что делало приложение в фоне.	The log is more detailed without extra battery use: it shows why the VPN disconnected and what the app was doing in the background.
 «Обновления» понимают смену ключа подписи и подсказывают, что делать.	Updates understand a change of signing key and tell you what to do.
 Обновления проверяются раз в сутки, а скачанный файл сверяется с контрольной суммой из релиза.	Updates are checked once a day, and the downloaded file is verified against the checksum from the release.
+Нужна переустановка: ключ подписи сменился, а Android не разрешает сменить его поверх. Порядок: 1) сохраните копию настроек в Загрузки; 2) скачайте обновление; 3) удалите Phoenix и установите скачанный файл; 4) откройте приложение и восстановите копию: Настройки → Резервная копия → Импорт из файла. Без копии настройки и данные пропадут.	Reinstall needed: the signing key has changed, and Android does not allow changing it over the old app. Steps: 1) save a settings backup to Downloads; 2) download the update; 3) uninstall Phoenix and install the downloaded file; 4) open the app and restore the backup: Settings → Backup → Import from file. Without the backup your settings and data will be lost.
+Медленно	Slow
+Медленно ›	Slow ›
+Сервер не отвечает	Server not responding
+Интернет перекрыт	Internet blocked
+проверяю, что медленно…	checking what is slow…
+медленная сеть, сервер ни при чём	the network itself is slow, not the server
+быстрее среди измеренных серверов нет	no faster server among those measured
+Первый запуск: даю выбрать цели…	First launch: giving you time to pick targets…
+Проверяю цели на найденных живых…	Checking targets on the live servers found…
+Phoenix: белые списки	Phoenix: whitelists
+В белых нет рабочих серверов, обновляю список	No working servers in whitelist mode, refreshing the list
+мало живых	few alive
+список источников не открылся	the source list did not open
+Что открывать через Phoenix?	What will you open through Phoenix?
+Собираем список серверов в фоне — можно идти дальше, это займёт несколько минут.	Collecting the server list in the background — you can move on, it takes a few minutes.
+В облегчённой версии отдельные серверы для приложений не подбираются: все приложения идут через один сервер.	The lite version does not pick separate servers per app: all apps use one server.
+Отметьте, что открываете чаще всего: Phoenix сразу начнёт подбирать для этого лучшие серверы.	Tick what you open most often: Phoenix will start picking the best servers for it right away.
+Если пропустить: сбор всё равно идёт в фоне.	If you skip: collection continues in the background anyway.
+Если пропустить: приложения и сайты можно добавить позже в «Ещё → Приложения и сайты».	If you skip: you can add apps and sites later in More → Apps and sites.
+Повторить	Retry
+Найдено живых серверов: {}	Live servers found: {}
+Ищу дальше…	Still searching…
+скачано {} источников · проверено {} · живых {}	downloaded {} sources · checked {} · alive {}
+Подключусь, как только найду первый рабочий сервер.	I will connect as soon as I find the first working server.
+Не удалось собрать серверы	Could not collect servers
+Подключиться	Connect
+Для «{}» подходящего сервера пока нет	No suitable server for “{}” yet
+Старее	Older
+замеряю {} лучших серверов…	measuring the {} best servers…
+Android снова ограничивает Phoenix в фоне — связь может пропадать. Нажмите, чтобы снять ограничение	Android is restricting Phoenix in the background again — the connection may drop. Tap to remove the restriction
+Phoenix: батарея	Phoenix: battery
+в файле нет манифеста снимка	the file has no snapshot manifest
+манифест слишком большой	the manifest is too large
+это не файл снимка Phoenix	this is not a Phoenix snapshot file
+в снимке небезопасный путь: {}	unsafe path in the snapshot: {}
+в снимке повтор записи: {}	duplicate entry in the snapshot: {}
+настройки в снимке слишком велики	the settings in the snapshot are too large
+снимок слишком велик	the snapshot is too large
+снимок повреждён: {}	the snapshot is damaged: {}
+не удалось сохранить текущее состояние для отката: {}	could not save the current state for rollback: {}
+не удалось переместить {}	could not move {}
+не удалось поставить на место {}	could not put {} in place
+Снимок сохранён: файлов {}, данных {} МБ	Snapshot saved: {} files, {} MB of data
+Восстанавливаю снимок…	Restoring the snapshot…
+Снимок от {} восстановлен: конфигов {}, проверенных {}	Snapshot from {} restored: {} configs, {} checked
+Не удалось восстановить, ничего не изменено: {}	Could not restore, nothing was changed: {}
+Восстановить полный снимок?	Restore the full snapshot?
+Текущие серверы, проверки и настройки будут заменены снимком от {}	Current servers, checks and settings will be replaced by the snapshot from {}
+Заменить	Replace
+Полный снимок	Full snapshot
+Все серверы с проверками и настройки целиком — для переноса на другой телефон или переустановки. Восстановление заменяет данные, а не объединяет; для него выберите файл снимка кнопкой «Импорт из файла».	All servers with their checks and all settings, for moving to another phone or reinstalling. Restoring replaces data rather than merging; to restore, pick the snapshot file with “Import from file”.
+В снимке ваши серверы и подписки — не пересылайте его другим	The snapshot contains your servers and subscriptions — do not send it to others
+Добавить журнал работы (файл станет больше).	Include the work log (the file will be larger).
+Сохранить полный снимок	Save full snapshot
+Снимок создан более новой версией Phoenix (формат {}). Обновите приложение.	The snapshot was made by a newer version of Phoenix (format {}). Update the app.
+Снимок сделан в более новой сборке ({}), чем установленная. Сначала обновите Phoenix.	The snapshot was made in a newer build ({}) than the installed one. Update Phoenix first.
+Снимок сделан в полной версии, а у вас Lite: часть данных Lite не использует.	The snapshot was made in the full version and you have Lite: Lite does not use part of the data.
+Снимок сделан в Lite, а у вас полная версия: часть данных (проверки сервисов, выходы) может быть неполной.	The snapshot was made in Lite and you have the full version: some data (service checks, exits) may be incomplete.
+замеряю {} серверов…	measuring {} servers…
+Новый ключ подписи. Полная версия обновляется поверх прежней, а Lite нужно один раз переустановить: перед этим сохраните «Полный снимок».	New signing key. The full version updates over the old one; Lite must be reinstalled once — save a “Full snapshot” first.
+Полный снимок: серверы, проверки и настройки одним файлом — для переноса на другой телефон или переустановки.	Full snapshot: servers, checks and settings in one file — for moving to another phone or reinstalling.
+Скорость серверов запоминается по сетям: «Медленно» и автосмена чаще находят сервер быстрее, а подключение учитывает скорость.	Server speed is remembered per network: “Slow” and auto-switch find a faster server more often, and connecting takes speed into account.
+Смена сервера в белых списках быстрее: сначала недавно работавшие и российские, при неудаче — узкий повтор.	Server switching in whitelists is faster: recently working and Russian servers first, then a narrow retry on failure.
+Первый запуск собирает оба режима без смешения, а запас серверов для целей больше не обнуляется в полночь.	First launch collects both modes without mixing them, and the spare servers for targets no longer reset at midnight.
+Если система сняла исключение приложения из ограничений батареи, придёт уведомление, а на главном экране появится строка.	If the system removes the app's battery-optimization exemption, you get a notification and a line on the main screen.
+Новые российские источники для белых списков, а в журнале видно, сколько трафика и батареи уходит на фоновую работу.	New Russian sources for whitelists, and the log shows how much traffic and battery background work uses.

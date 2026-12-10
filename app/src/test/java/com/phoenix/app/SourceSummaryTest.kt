@@ -7,7 +7,7 @@ import org.junit.Test
 class SourceSummaryTest {
     @Test
     fun shortNameKeepsHostAndOwnerButNotKeys() {
-        assertEquals("raw.githubusercontent.com/igareck", SourceStats.shortName("https://raw.githubusercontent.com/igareck/vpn/main/list.txt"))
+        assertEquals("raw.githubusercontent.com/igareck/vpn/list", SourceStats.shortName("https://raw.githubusercontent.com/igareck/vpn/main/list.txt"))
         val n = SourceStats.shortName("https://your-durev.com/sub/Abc123SECRETkey9999")
         assertEquals("your-durev.com/sub", n)
         assertFalse(n.contains("SECRET"))

@@ -35,7 +35,7 @@ class TargetVerifier(
         private set
     private val reasons = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
-    suspend fun verify(target: Target, candidates: List<Candidate>, maxTests: Int = this.maxTests, skip: (String) -> Boolean = { false }): List<String> {
+    suspend fun verify(target: Target, candidates: List<Candidate>, maxTests: Int = this.maxTests, skip: (String) -> Boolean = { false }, keep: Int = this.keep): List<String> {
         val order = ArrayList<Candidate>()
         val seen = HashSet<String>()
         val byIdentity = candidates.associateBy { it.identity }

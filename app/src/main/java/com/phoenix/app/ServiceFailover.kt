@@ -101,7 +101,16 @@ private suspend fun PhoenixVpnService.failoverBody(
     // без открытого приложения: лучшие конфиги не должны быть все одного типа (если оператор режет этот тип, поиск впустую уходит на похожие)
     markPrep()
     if (appFit == null) stage("разнообразие очереди")
-    val ordered = if (appFit == null) ProtocolQuota.diversify(aware) else aware
+    val orderedBase = if (appFit == null) ProtocolQuota.diversify(aware) else aware
+    // шаг 42: в белых — сначала работавшие в белых здесь за сутки (с карантином в конце группы), потом российские, потом остальное; узкий поиск — только группа 1
+    val white = storage.mode == Mode.WHITELIST
+    val narrowRun = white && !forced && narrowNext
+    narrowNext = false
+    val whiteOrdered = if (white) WhiteOrder.order(orderedBase, { it.whiteGroup }) { it.quarantined } else orderedBase
+    val narrowList = if (narrowRun) WhiteOrder.narrow(whiteOrdered) { it.whiteGroup } else emptyList()
+    val ordered = if (narrowRun && narrowList.isNotEmpty()) narrowList else whiteOrdered
+    if (white) storage.log("WHITE: порядок поиска — группа 1 (работали в белых): ${whiteOrdered.count { it.whiteGroup == WhiteOrder.G_WORKED }}, группа 2 (российские): ${whiteOrdered.count { it.whiteGroup == WhiteOrder.G_RUSSIAN }}, группа 3: ${whiteOrdered.count { it.whiteGroup == WhiteOrder.G_REST }}" +
+        (if (narrowRun) "; узкий поиск — ${ordered.size} из группы 1" else "") + ", в карантине в группе 1: ${whiteOrdered.count { it.whiteGroup == WhiteOrder.G_WORKED && it.quarantined }}")
     storage.log(
         (if (forced) "SWITCH: принудительная смена, текущий [$origTitle], ищу другой среди ${ordered.size}" else "FAILOVER: [$origTitle] не работает, ищу среди ${ordered.size}") +
             " (не для этого режима $foreignCount, неподходящих для общего VPN ${ordered.count { it.unfit }}), сеть ${NetInfo.label(this)}, режим ${storage.mode.title}"
@@ -116,7 +125,8 @@ private suspend fun PhoenixVpnService.failoverBody(
         if (!v.agrees && v.shadowTop != null && v.actualTop != null) {
             storage.log("SHADOW: по рейтингу первый [${v.actualTop.identity.take(40)} · ${ProtocolLearning.kindOf(v.actualTop.link)}], по оценке обучения [${v.shadowTop.identity.take(40)} · ${ProtocolLearning.kindOf(v.shadowTop.link)}]; рейтинговый первый по оценке на месте ${v.actualRankInShadow} (выбор не менялся)")
         }
-    } catch (_: Throwable) {
+    } catch (e: Throwable) {
+        logCaught(this, "тень обучения", e)
     }
     // тень рейтинга-суммы (шаг 6 разбора): считается рядом с действующим порядком, ничего не выбирает; пишем только расхождения
     try {
@@ -124,7 +134,8 @@ private suspend fun PhoenixVpnService.failoverBody(
         if (!sv.agrees && sv.scoreTop != null && sv.actualTop != null) {
             storage.log("SCORE: по порядку первый [${sv.actualTop.identity.take(40)}: ${RankScore.describe(sv.actualTop).take(120)}], по сумме доводов [${sv.scoreTop.identity.take(40)}: ${RankScore.describe(sv.scoreTop).take(120)}]; первый по порядку у суммы на месте ${sv.actualRankInScore} (оценка ничего не меняет)")
         }
-    } catch (_: Throwable) {
+    } catch (e: Throwable) {
+        logCaught(this, "тень рейтинга-суммы", e)
     }
     val prepMs = System.currentTimeMillis() - started
     val searchStartedAt = System.currentTimeMillis()
@@ -173,6 +184,7 @@ private suspend fun PhoenixVpnService.failoverBody(
             blockedForService = true
             storage.log((if (forced) "SWITCH" else "FAILOVER") + ": [${rows.firstOrNull { it.raw == f.cand.link }?.displayName ?: f.cand.identity}] отвечает, но сервис, из-за которого искали, здесь тоже закрыт — пробую следующего")
             markServiceClosed(f.cand.link, vUrl, TargetStore(storage.targetsFile).load())
+            rememberRegionExit(f.cand.link, vUrl, viaTunnel = true)
             ok = false
         }
         if (!blockedForService) {
@@ -208,6 +220,8 @@ private suspend fun PhoenixVpnService.failoverBody(
             switchedPkg = ""
             setConnected(SwitchReason.note(if (forced) "сервер сменён" else "нашёл рабочий сервер за ${(System.currentTimeMillis() - started) / 1000} с", switchReason))
             session.onSwitch(serverFailed); DayStats.onSwitch()
+            searchEmpty = false; narrowNext = false; deadWaitUntil = 0L; recheckAfterSearch = false
+            if (white) storage.log("WHITE: " + WhiteOrder.line((System.currentTimeMillis() - started) / 1000, f.cand.whiteGroup, sink.count))
             if (forced) storage.log("SWITCH: сервер сменён [$origTitle] → [$mainTitle] за ${(System.currentTimeMillis() - started) / 1000} с (${SwitchTiming.text(prepMs, System.currentTimeMillis() - searchStartedAt)})" + CpuUsage.suffix(android.os.Process.getElapsedCpuTime() - cpuStart, System.currentTimeMillis() - started))
             storage.log("VPN: выход нового сервера: " + (ExitStore(storage.exitFile).load()[CheckStore.keyOf(f.cand.link)]?.cc?.let { "$it (проверено)" } ?: "не проверен (страна по названию: ${f.cand.cc.ifEmpty { "?" }})"))
             storage.log("VPN: переключился на запасной [$mainTitle] (${msText(f.ms)}, ${SwitchTiming.text(prepMs, System.currentTimeMillis() - searchStartedAt)}, проверено ${sink.count}; ${sink.statsText()})" + CpuUsage.suffix(android.os.Process.getElapsedCpuTime() - cpuStart, System.currentTimeMillis() - started))
@@ -242,7 +256,18 @@ private suspend fun PhoenixVpnService.failoverBody(
         val ms = stageMs(PhoenixVpnService.FAILOVER_BUDGET_MS)
         if (ms > 0) {
             stage("общий поиск")
-            found = withContext(Dispatchers.IO) { searchFor(ordered, want = 2, budgetMs = ms, sink = sink) }
+            found = withContext(Dispatchers.IO) { searchFor(ordered, want = 2, budgetMs = ms, sink = sink, early = white && !narrowRun) }
+            // ранний признак: зарубежное закрыто, российские сайты открываются — общий перебор прекращён, идём по серверам, работавшим в белых (в том числе из карантина), и по российским
+            if (found.isEmpty() && lastSearchEarly && wantRunning) {
+                val first = ordered.filter { it.whiteGroup == WhiteOrder.G_WORKED }.take(WhiteOrder.NARROW_MAX) + ordered.filter { it.whiteGroup == WhiteOrder.G_RUSSIAN }.take(60)
+                if (first.isNotEmpty()) {
+                    Quarantine.releaseAll()
+                    stage("поиск среди работавших в белых")
+                    storage.log("FAILOVER: белые списки — проверяю ${first.size} серверов: работавшие в белых (в т. ч. из карантина) и российские")
+                    found = withContext(Dispatchers.IO) { searchFor(first, want = 2, budgetMs = stageMs(PhoenixVpnService.FAILOVER_BUDGET_MS / 2).coerceAtLeast(FailoverBudget.MIN_STAGE_MS), sink = sink) }
+                    sink.flush()
+                }
+            }
         }
         else storage.log((if (forced) "SWITCH" else "FAILOVER") + ": общее время смены (${totalBudget / 1000} с) вышло — остальных серверов не перебираю")
     }
@@ -250,7 +275,7 @@ private suspend fun PhoenixVpnService.failoverBody(
     energy("search", sink.count)
     // никто из остальных не отвечает: серверы из карантина получают второй шанс первыми
     val parked = ordered.filter { it.quarantined }
-    if (found.isEmpty() && parked.isNotEmpty() && wantRunning && stageMs(PhoenixVpnService.FAILOVER_BUDGET_MS / 3) > 0) {
+    if (found.isEmpty() && parked.isNotEmpty() && !narrowRun && !lastSearchEarly && wantRunning && stageMs(PhoenixVpnService.FAILOVER_BUDGET_MS / 3) > 0) {
         Quarantine.releaseAll()
         storage.log("FAILOVER: остальные не отвечают — снимаю карантин и проверяю первыми ${parked.size} серверов из него")
         stage("поиск среди серверов из карантина")
@@ -304,17 +329,30 @@ private suspend fun PhoenixVpnService.failoverBody(
         storage.log("SWITCH: другой рабочий сервер не найден (проверено ${sink.count} из ${ordered.size} за ${(System.currentTimeMillis() - started) / 1000} с; ${sink.statsText()}) — остаюсь на [$mainTitle]")
         return
     }
-    nextFailoverAt = System.currentTimeMillis() + failoverBackoffMs
-    failoverBackoffMs = (failoverBackoffMs * 2).coerceAtMost(PhoenixVpnService.FAILOVER_BACKOFF_MAX_MS)
+    // шаг 42, п. 3: в белых после раннего падения сервера следующий поиск — узкий и через 60–90 с; полный — не чаще прежнего
+    val plan = NarrowPlan.afterEmpty(white, lastFellEarly, narrowRun, failoverBackoffMs)
+    nextFailoverAt = System.currentTimeMillis() + plan.delayMs
+    narrowNext = plan.nextNarrow
+    searchEmpty = true
+    deadWaitUntil = 0L
+    if (plan.nextNarrow) storage.log("FAILOVER: сервер упал вскоре после выбора, а поиск ничего не нашёл — следующий поиск узкий (серверы, работавшие в белых), через ${plan.delayMs / 1000} с")
+    if (plan.growBackoff) failoverBackoffMs = (failoverBackoffMs * 2).coerceAtMost(PhoenixVpnService.FAILOVER_BACKOFF_MAX_MS)
     VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = tr("нет связи — повторю позже"), link = mainLink, sub = VpnSub.BROKEN))
     storage.log("VPN: рабочий сервер не найден (проверено ${sink.count} из ${ordered.size} за ${(System.currentTimeMillis() - started) / 1000} с; ${sink.statsText()})")
     if (FailoverGate.offlineRecently(ModeDetector.offlineAt, System.currentTimeMillis())) storage.log("VPN: похоже, интернета нет совсем (отметка «нет сети» поставлена ${(System.currentTimeMillis() - ModeDetector.offlineAt) / 1000} с назад) — полную перепроверку не запускаю, повторю позже")
     else if (OfflineVerdict.skipFullRecheck(lastSearchVerdict)) storage.log("VPN: полную перепроверку не запускаю — российские сайты открываются, закрыты зарубежные адреса, она упёрлась бы в то же")
-    else if (Recheck.enqueueIfDue(this, storage.mode, urgent = true)) storage.log("VPN: запустил полную перепроверку всех конфигов")
+    else {
+        // шаг 42, п. 4: на мобильной сети при выключенном экране перепроверка после неудачного поиска не нужна — отметим и запустим на Wi-Fi или при включении экрана
+        val screenOn = getSystemService(android.os.PowerManager::class.java)?.isInteractive != false
+        if (!SearchRecheck.runNow(NetInfo.kind(this) == NetInfo.Kind.MOBILE, screenOn)) {
+            recheckAfterSearch = true
+            storage.log("VPN: полную перепроверку не запускаю — мобильная сеть, экран выключен; запущу на Wi-Fi или когда включится экран")
+        } else if (Recheck.enqueueIfDue(this, storage.mode, urgent = true)) storage.log("VPN: запустил полную перепроверку всех конфигов")
+    }
 }
 
 /** Поиск рабочих серверов отдельными экземплярами ядра; результаты копятся в [sink] и сохраняются для следующих разов. */
-internal suspend fun PhoenixVpnService.searchFor(ordered: List<Candidate>, want: Int, budgetMs: Long, sink: SearchSink): List<Found> {
+internal suspend fun PhoenixVpnService.searchFor(ordered: List<Candidate>, want: Int, budgetMs: Long, sink: SearchSink, early: Boolean = false): List<Found> {
     val gov = GovernedLimits.get(storage)
     val net = NetInfo.label(this)
     lastSearchVerdict = OfflineVerdict.Kind.NOT_SUSPECTED // вердикт относится только к поиску, который идёт сейчас
@@ -331,12 +369,19 @@ internal suspend fun PhoenixVpnService.searchFor(ordered: List<Candidate>, want:
         // «Отключить» или отзыв VPN не должны ждать конца поиска (до 2 минут) — он обрывается на первой же проверке.
         shouldStop = { !wantRunning },
         offlineSuspect = ServerSearch.offlineLimit(NetInfo.kind(this) == NetInfo.Kind.MOBILE),
+        // шаг 42, п. 2: только в белых списках; чёрные не меняются
+        earlyProbe = if (early) ({ DirectProbe.russiaOpen(EarlySign.RU_SITES) }) else null,
     )
+    lastSearchEarly = false
     val searchT0 = System.currentTimeMillis()
     return search.find(ordered, want, budgetMs) { c, ms -> sink.add(c, ms) }.also {
         if (search.throttled > 0) storage.log("SEARCH: роутер отвечал медленно — притормаживал проверки ${search.throttled} раз(а), чтобы не перегружать сеть")
         if (!search.suspectedOffline && gov.finish(net, System.currentTimeMillis())) storage.log("SEARCH: сеть $net выдержала несколько проверок — снимаю ограничение на один уровень")
         gov.save()
+        if (search.earlyForeignBlocked) {
+            lastSearchEarly = true
+            storage.log("SEARCH: " + EarlySign.line(search.earlyFailN, search.earlyRuOpen, EarlySign.RU_SITES))
+        }
         val offlineVerdict = OfflineVerdict.decide(search.suspectedOffline, ModeDetector.lastRuOkAt, ModeDetector.lastRuNet, net, System.currentTimeMillis())
         lastSearchVerdict = offlineVerdict
         if (offlineVerdict == OfflineVerdict.Kind.FOREIGN_BLOCKED) {

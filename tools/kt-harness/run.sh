@@ -9,6 +9,7 @@ W="${WORK:-/tmp/phoenix-kt}"
 rm -rf "$W"; mkdir -p "$W/src" "$W/out" "$W/data" "$W/dump"
 for f in $(cat "$H/pure.txt"); do cp "$P/main/java/com/phoenix/app/$f" "$W/src/"; done
 for f in $(cat "$H/tests.txt"); do cp "$P/test/java/com/phoenix/app/$f" "$W/src/"; done
+cp "$H/StubsJson.kt" "$W/src/"
 cp "$H/Stubs.kt" "$H/StubsAnnotation.kt" "$H/StubsBuild.kt" "$H/StubsBuildConfig.kt" "$H/JunitStubs.kt" "$W/src/"
 python3 - "$H" "$W" <<'PY'
 import sys
@@ -31,5 +32,5 @@ fun main() {
 open(w+'/src/Runner.kt','w').write(body)
 PY
 CP=$(ls $L/kotlin-compiler-embeddable-2.0.21.jar $L/kotlin-stdlib-2.0.21.jar $L/kotlin-script-runtime-2.0.21.jar $L/kotlin-reflect-2.0.21.jar $L/kotlin-daemon-embeddable-2.0.21.jar $L/annotations-24.0.1.jar $L/kotlinx-coroutines-core-jvm-1.6.4.jar $L/trove4j*.jar $L/intellij-deps-trove4j*.jar 2>/dev/null | tr '\n' ':')
-java -cp "$CP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -nowarn -cp "$L/kotlin-stdlib-2.0.21.jar:$L/kotlinx-coroutines-core-jvm-1.6.4.jar" -d "$W/out" "$W"/src/*.kt 2>&1 | grep -v "^warning" | head -40
-java -Dphoenix.dir="$W/data" -Dphoenix.dump="$W/dump" -cp "$W/out:$L/kotlin-stdlib-2.0.21.jar:$L/kotlinx-coroutines-core-jvm-1.6.4.jar" RunnerKt 2>&1 | grep -v "^PASS\|JAVA_TOOL"
+java -cp "$CP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -nowarn -cp "$L/kotlin-stdlib-2.0.21.jar:$L/kotlinx-coroutines-core-jvm-1.6.4.jar:$L/gson-2.10.jar" -d "$W/out" "$W"/src/*.kt 2>&1 | grep -v "^warning" | head -40
+java -Dphoenix.dir="$W/data" -Dphoenix.dump="$W/dump" -cp "$W/out:$L/kotlin-stdlib-2.0.21.jar:$L/kotlinx-coroutines-core-jvm-1.6.4.jar:$L/gson-2.10.jar" RunnerKt 2>&1 | grep -v "^PASS\|JAVA_TOOL"

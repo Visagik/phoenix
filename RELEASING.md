@@ -29,6 +29,28 @@
    `PHOENIX_KEYSTORE_B64` (`base64 -w0 ~/keys/phoenix-release.jks`), `PHOENIX_STORE_PASSWORD`, `PHOENIX_KEY_PASSWORD`, `PHOENIX_KEY_ALIAS`.
 5. Заполнить `tools/core.lock`: `TAG` релиза ядра в 2dust/AndroidLibXrayLite и `SHA256` (`sha256sum app/libs/libv2ray.aar`).
 
+## Выпуск одной командой (с 3.9.70)
+`bash tools/make-release.sh <версия>` (например `3.9.70`) собирает весь выпуск в `dist/<версия>/` (папка в `.gitignore`):
+1. Gradle: `-PphoenixVersionName=<версия> :app:assembleFullRelease :app:assembleFullDebug :app:assembleLiteDebug :app:lintFullRelease` (`SKIP_LINT=1` — без lint, если он падает, а выпуск нужен).
+2. Подпись `tools/sign-release.sh`: full release и full debug — `full` (старый ключ + новый с родословной), Lite — `lite` (только новый).
+3. Имена: `phoenix-<v>.apk` (full release), `phoenix-<v>-debug.apk` (full debug), `phoenix-lite-<v>-debug.apk` (Lite).
+4. `SHA256SUMS.txt` по трём файлам; `NOTES_SIGNING.txt` — готовая строка `Подпись: <прежний> <новый>` (оба отпечатка из `keys/FINGERPRINTS.txt`, прежний первым). Если в `RELEASE_NOTES_<v>.md` строка `Подпись:` пустая, скрипт сам вписывает в неё эту строку; заполненную не трогает.
+5. Проверки: у всех трёх файлов один `versionCode` (`aapt2 dump badging`), `versionName` равна версии без `-dev`; затем `bash tools/release-check.sh --final`.
+Любая ошибка — остановка; недособранная папка переименовывается в `dist/<версия>.FAILED` с файлом `FAILED.txt` (в `dist/<версия>` остаётся только готовый выпуск; если она уже есть, скрипт не запускается).
+
+**Что загрузить в релиз GitHub:** три APK и `SHA256SUMS.txt`. **Порядок важен: первым `phoenix-<v>.apk`.** Установленная 3.9.69 (и более старые) берут из релиза *первый* свой файл без слова `lite` и про `debug` в имени ничего не знают; список файлов GitHub отдаёт в порядке загрузки. Поэтому сначала создайте релиз только с `phoenix-<v>.apk` и заметками, затем по одному добавьте `phoenix-<v>-debug.apk`, `phoenix-lite-<v>-debug.apk`, `SHA256SUMS.txt` (`gh release upload`, по одному вызову на файл). После публикации проверьте, что первым идёт нужный: `gh api repos/Visagik/phoenix/releases/latest --jq '.assets[].name'`.
+**Публикация 3.9.70 (порядок гарантирует, что первым файлом будет `phoenix-3.9.70.apk`):**
+```
+git tag v3.9.70 && git push && git push --tags && \
+gh release create v3.9.70 dist/3.9.70/phoenix-3.9.70.apk --title "Phoenix 3.9.70" --notes-file RELEASE_NOTES_3.9.70.md && \
+gh release upload v3.9.70 dist/3.9.70/phoenix-3.9.70-debug.apk dist/3.9.70/phoenix-lite-3.9.70-debug.apk dist/3.9.70/SHA256SUMS.txt
+```
+Lite 3.9.69 не умеет заранее сказать «нужна переустановка», поэтому в заметках 3.9.70 это написано прямо.
+**Что вставить в заметки:** строку из `dist/<v>/NOTES_SIGNING.txt` (если скрипт не вписал её сам) и текст из `RELEASE_NOTES_<v>.md`.
+Кто что получит: 3.9.69 без выбора — `phoenix-<v>.apk` (Обычная; при условии порядка выше); выпуск 3.9.70 и новее по `pickApk` — «Обычная» → `phoenix-<v>.apk`, «Для тестировщиков» → `phoenix-<v>-debug.apk`, Lite → `phoenix-lite-<v>-debug.apk`. Те, кто не видел карточку выбора (прежние пользователи с серверами при `onboardingSeen == 0`), канал не выбирали и получают «Обычную» (`pickApk(…, channel = null)`).
+
+Ручной порядок ниже — запасной, если скрипт недоступен.
+
 ## Быстрый выпуск вручную (debug-подпись)
 Пока `tools/core.lock` и секреты CI не заполнены, workflow `release` на теге остановится на проверках (красный ✗ — это ожидаемо, релиз он не создаст).
 ```
@@ -84,3 +106,33 @@ gh api repos/Visagik/phoenix/releases/latest --jq '.assets[].name'
 Обновление поверх 3.9.64 с сохранением настроек; подключение; смена и «умная» смена сервера; цель с вариантом А; движок hev вкл./выкл.;
 перепроверка и замер скорости; ночной сбор по будильнику и после перезагрузки; плитка, виджет, кнопки уведомления;
 диагностика и сохранение журнала; самообновление на следующую версию.
+
+## Проверочная release-сборка
+Release собирается так же, как debug, но с R8 (сжатие без переименования, `app/proguard-rules.pro`). Чтобы такая сборка встала поверх установленной debug-версии, её подписывают тем же ключом: у владельца в корне проекта создаётся `keystore.properties` (файл в `.gitignore`, в репозиторий и в архивы не попадает), пока ключ не сменён:
+```
+storeFile=/home/roma/.android/debug.keystore
+storePassword=android
+keyAlias=androiddebugkey
+keyPassword=android
+```
+Это стандартные пароли debug-ключа Android, не секрет. После смены ключа (`docs/KEY_ROTATION.md`) файл переписывается под новый ключ. Нет файла и переменных `PHOENIX_*` — release собирается без подписи, сборка не падает (такой APK не поставить).
+
+Сборка: `./gradlew -PphoenixVersionName=<версия>-dev :app:assembleFullRelease :app:lintFullRelease`, APK — `app/build/outputs/apk/full/release/`. Тип сборки виден в журнале: строка `ENV: Phoenix … · сборка release` (или `debug`). Вернуться на debug можно поверх, обычной командой сборки debug.
+
+## Выпуск с подписью новым ключом (с 3.9.70)
+Порядок: **сборка → `tools/sign-release.sh` → проверка**. Gradle не меняется: он собирает APK, а подписывает его скрипт.
+1. Собрать APK: full — `:app:assembleFullDebug` (или `…Release`), Lite — `:app:assembleLiteDebug`.
+2. Подписать: `bash tools/sign-release.sh <вход.apk> <выход.apk> full` или `… lite`. **full** — старым ключом, затем новым с родословной (`keys/phoenix.lineage`, `--rotation-min-sdk-version 28`); **lite** — только новым ключом, без родословной. Ключи и пароли скрипт берёт из `keystore.properties` (корень проекта, вне git) или из переменных окружения, в аргументы и в вывод они не попадают:
+   ```
+   # старый ключ (у владельца это debug-ключ; в Gradle те же четыре строки используются для release-сборки)
+   storeFile=…  storePassword=…  keyAlias=…  keyPassword=…
+   # новый ключ (алиас по умолчанию phoenix; пароль ключа по умолчанию равен паролю хранилища)
+   newStoreFile=…  newStorePassword=…  newKeyAlias=…  newKeyPassword=…
+   ```
+   Переменные окружения: `PHOENIX_KEYSTORE`, `PHOENIX_STORE_PASSWORD`, `PHOENIX_KEY_ALIAS`, `PHOENIX_KEY_PASSWORD` и `PHOENIX_NEW_KEYSTORE`, `PHOENIX_NEW_STORE_PASSWORD`, `PHOENIX_NEW_KEY_ALIAS`, `PHOENIX_NEW_KEY_PASSWORD`. `apksigner` берётся из последней версии `$ANDROID_HOME/build-tools/*`; входной файл должен быть выровнен (сборки Gradle такие).
+3. Проверка делается самим скриптом (у старого ключа в родословной обязательно `Has permission capability: true` — иначе установка поверх падает с `INSTALL_FAILED_DUPLICATE_PERMISSION`, и `Has rollback capability: false`) (`apksigner verify -v --print-certs`, для full ещё `apksigner lineage --in <выход.apk> -v --print-certs`) и завершается ошибкой, если: нет схемы v3; в выводе `verify` есть отпечаток, которого нет в `keys/FINGERPRINTS.txt`; **full** — в `verify` нет нового ключа (для APK с родословной он, как правило, показывает только текущий ключ; старый там не обязателен, но и не ошибка), в `lineage` нет обоих ключей, старый не первый, у старого `Has rollback capability: true`; **lite** — нет нового или есть старый. Если `apksigner` вообще не выводит строку про rollback, скрипт предупреждает и просит проверить вручную.
+4. Перед публикацией: `bash tools/release-check.sh --final` (в проекте нет `.jks`, `.keystore`, `keystore.properties` и настоящих паролей; `keys/phoenix.lineage` и `keys/FINGERPRINTS.txt` на месте).
+5. В заметках релиза строка `Подпись:` с **двумя** отпечатками, **прежний первым** (оба в `keys/FINGERPRINTS.txt`): прежний debug-ключ, затем новый ключ. Отладочные сборки владельца подписаны тем же новым ключом, отдельного третьего отпечатка нет. Версии приложения 3.9.65–3.9.68 берут первый найденный, 3.9.69 и новее — все. Lite показывает «нужна переустановка», пока установлена с прежним ключом (прежний отпечаток для неё не считается).
+
+Файлы `keys/phoenix.lineage` и `keys/FINGERPRINTS.txt` — публичные, лежат в репозитории; остальное в `keys/` в git не попадает (`.gitignore`).
+

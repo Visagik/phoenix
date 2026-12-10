@@ -1,0 +1,3 @@
+# Публичные отпечатки SHA-256 (не секрет)
+old-debug  ee116cc155f47a95695a614501bd750a61a739f96779022a31c56ca9a86ba7c6
+phoenix    6b22eedc535c11c27d04753857749fbbeee5af4cb43168ce24748cacba5c9a24

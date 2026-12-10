@@ -38,7 +38,7 @@ class CheckStore private constructor(private val file: File) {
                 val eq = kv.indexOf('=')
                 if (eq <= 0) null else kv.substring(0, eq) to (kv.substring(eq + 1).toLongOrNull() ?: return@mapNotNull null)
             }.toMap()
-            map[p[0]] = CheckResult(p[1], base, services, mbps, host)
+            map[p[0]] = CheckResult(p[1], base, services, mbps, host, atMs = p.getOrNull(6)?.toLongOrNull() ?: 0L)
         }
         return map
     }
@@ -64,13 +64,15 @@ class CheckStore private constructor(private val file: File) {
                 }
             }
             // повторная проверка сервисов не должна стирать ранее измеренную скорость (если сервер тот же)
-            merged[k] = if (old != null && r.mbps < 0 && old.mbps >= 0 && (r.host.isEmpty() || r.host == old.host)) {
+            val kept = if (old != null && r.mbps < 0 && old.mbps >= 0 && (r.host.isEmpty() || r.host == old.host)) {
                 r.copy(mbps = old.mbps, host = old.host.ifEmpty { r.host })
             } else r
+            // время проверки (шаг 40): меняется только вместе с самими результатами; обновление одной задержки «живой» свежесть сервисов не продлевает
+            merged[k] = kept.copy(atMs = Freshness.stamp(old, kept, System.currentTimeMillis()))
         }
         val text = merged.entries.joinToString("\n") { (k, r) ->
             k + "\t" + r.date + "\t" + r.baselineMs + "\t" + r.services.entries.joinToString(";") { it.key + "=" + it.value } +
-                "\t" + r.mbps + "\t" + r.host
+                "\t" + r.mbps + "\t" + r.host + "\t" + r.atMs
         } + "\n"
         file.parentFile?.mkdirs()
         file.writeTextAtomic(text)

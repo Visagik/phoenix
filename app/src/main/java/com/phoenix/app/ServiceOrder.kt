@@ -32,7 +32,10 @@ internal fun PhoenixVpnService.appAwareOrder(list: List<Candidate>, force: Boole
     val checks = CheckStore(storage.checksFile).load()
     val exits = ExitStore(storage.exitFile).load()
     val url = checkUrl.orEmpty()
-    val blocked = { cc: String? -> checkUrl != null && AppFit.exitBlocked(url, svc, cc) }
+    // страны выхода, из которых сервис уже ответил «не поддерживается в регионе» (запомнены на сутки): сервер «на Кипре с выходом NL» тоже в конец
+    val learned = learnedRegions()
+    val nowMs = System.currentTimeMillis()
+    val blocked = { cc: String? -> checkUrl != null && (AppFit.exitBlocked(url, svc, cc) || RegionMemory.blocked(learned, url, cc, nowMs)) }
     // сервер уже отмечен (вручную или DIAG) как закрытый именно для этого сайта — не предлагать его снова первым,
     // иначе пометка в ServiceVeto ничего не меняет в живом выборе (находили, но не чинили)
     val veto = ServiceVeto(storage.vetoFile)

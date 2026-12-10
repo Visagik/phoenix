@@ -125,6 +125,7 @@ internal fun PhoenixVpnService.diagGoogle(reason: String) {
                     storage.log("DIAG: ${ctx.logLabel} закрыт на [$title], но сервер закреплён вручную — не снимаю закрепление сам")
                 } else if (autoVeto.allow(System.currentTimeMillis())) {
                     markServiceClosed(diagLink, checkUrl, TargetStore(storage.targetsFile).load())
+                    rememberRegionExit(diagLink, checkUrl)
                     storage.log("DIAG: ${ctx.logLabel} закрыт на [$title] — исключаю сервер на 3 дня для этого сервиса и ищу другой (автоматически)")
                     smartVerdictText = "проверка Google показала, что ${ctx.label} здесь закрыт"
                     // проверяем сервис и на новом сервере, прежде чем считать смену удачной — иначе «3 смены за 30 мин» тратятся
@@ -134,10 +135,17 @@ internal fun PhoenixVpnService.diagGoogle(reason: String) {
                     diagCtx = ctx
                     try { failover(forced = true, smart = true, verifyUrl = verifyUrl, who = "проверка сервиса (DIAG)") } finally { diagCtx = null }
                 } else {
-                    storage.log("DIAG: ${ctx.logLabel} закрыт и на этом сервере, автоматические смены остановлены (3 за 30 мин) — похоже, подходящих выходов для этого сервиса сейчас нет")
+                    if (!autoVetoNotified) {
+                        autoVetoNotified = true
+                        val msg = tr("Для «{}» подходящего сервера пока нет", ctx.label)
+                        VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = msg, link = mainLink))
+                        showForeground(mainTitle.ifBlank { "Phoenix" }, msg)
+                    }
+                    storage.log("DIAG: ${ctx.logLabel} закрыт и на этом сервере, автоматические смены остановлены (${AutoVetoGate.MAX_SWAPS} за ${AutoVetoGate.WINDOW_MS / 60_000} мин) — похоже, подходящих выходов для этого сервиса сейчас нет")
                 }
             } else if (closedBy[closedKey] == false) {
                 autoVeto.reset()
+                autoVetoNotified = false
             }
         } catch (_: Throwable) {
         } finally {

@@ -41,6 +41,7 @@ internal fun PhoenixVpnService.registerNetwork() {
         override fun onLosing(network: Network, maxMsToLive: Int) {
             disturbedAt = System.currentTimeMillis()
             NetState.shake(disturbedAt)
+            ModeDetector.noteWarning(NetInfo.place(this@registerNetwork))
             storage.log("NET: система предупредила, что сеть пропадёт (через ~${maxMsToLive / 1000} с) — жду смены сети")
         }
 
@@ -58,6 +59,9 @@ internal fun PhoenixVpnService.registerNetwork() {
 internal fun PhoenixVpnService.registerScreen() {
     val r = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
+            // шаг 40, п. 10: выключение экрана только в журнал (проверку связи оно не запускало и не запускает)
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) { try { RadioLog.screen(this@registerScreen, storage, false) } catch (_: Throwable) {}; return }
+            try { RadioLog.screen(this@registerScreen, storage, true) } catch (_: Throwable) {}
             try { ActivityStore.get(this@registerScreen).recordActive() } catch (_: Throwable) {}
             scope.launch {
                 delay(1_000)
@@ -65,7 +69,7 @@ internal fun PhoenixVpnService.registerScreen() {
             }
         }
     }
-    val filter = IntentFilter(Intent.ACTION_SCREEN_ON)
+    val filter = IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) }
     if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, filter, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(r, filter)
     screenReceiver = r
     // телефон вышел из глубокого сна: сокеты ядра могли зависнуть — проверяем туннель сразу, а не по таймеру
@@ -128,6 +132,7 @@ internal fun PhoenixVpnService.applyModeHint(label: String) {
 
 /** Сменилась сеть (Wi-Fi ↔ мобильная): проверить туннель и, если нужно, заново определить тип блокировок. */
 internal suspend fun PhoenixVpnService.onNetworkChanged() {
+    val resumed = !netNone() && resumeAfterNoNetwork()
     val label = NetInfo.place(this) // для Wi-Fi с отпечатком: переход между двумя Wi-Fi тоже смена сети
     val changed = label != lastNetLabel
     if (changed) storage.log("NET: сеть сменилась: ${lastNetLabel.ifEmpty { "?" }} → $label" + netWhyTail(lastNetLabel, label))
@@ -184,7 +189,7 @@ internal suspend fun PhoenixVpnService.onNetworkChanged() {
     }
     // старые сокеты ядра остались на ушедшей сети и висят 10–15 секунд: если связи нет, пересоздаём их тем же сервером, не меняя сервер
     val genBeforeCheck = coreGen // проверка идёт до 15 с и замок могут занять смена сервера или режима: после неё ядро уже не то (С2)
-    if (changed && homeLink == null && controller?.isRunning == true && !healthy()) {
+    if (changed && !netNone() && homeLink == null && controller?.isRunning == true && !healthy()) {
         val ok = opLock.withLock {
             if (!wantRunning) false else if (!NetReload.needed(genBeforeCheck, coreGen, healthy = false)) {
                 storage.log("NET: сервер уже сменили, пока проверял — сокеты не трогаю")
@@ -199,8 +204,8 @@ internal suspend fun PhoenixVpnService.onNetworkChanged() {
         }
         if (ok) { storage.log("NET: сеть сменилась, связи не было — пересоздал сокеты ядра тем же сервером [$mainTitle]"); delay(1_500) }
     }
-    checkHealthOnce(force = true)
-    if (!changed) detectMode()
+    checkHealthOnce(force = true) // после паузы без сети это и есть одна проверка сразу, дальше обычный ритм
+    if (!changed && !resumed) detectMode()
 }
 
 /**
@@ -211,6 +216,13 @@ internal suspend fun PhoenixVpnService.onNetworkChanged() {
 internal suspend fun PhoenixVpnService.detectMode(force: Boolean = false, decisive: Boolean = false) {
     val now = System.currentTimeMillis()
     if (!settings.autoMode || (!force && now - lastDetectAt < PhoenixVpnService.DETECT_GAP_MS)) return
+    if (netNone()) return // без сети определять нечего: замер по 15 сайтам впустую (BATTERY_AUDIT №1)
+    // шаг 40, п. 6: идёт определение или система только что предупредила о потере сети — не начинаем (ручное «сейчас» — [force] — паузу после предупреждения не обходит)
+    when (ModeDetector.verdict(this)) {
+        DetectGate.Verdict.GO -> {}
+        DetectGate.Verdict.ALREADY_RUNNING -> return
+        DetectGate.Verdict.WARNED -> { if (!decisive) return }
+    }
     lastDetectAt = now
     var outcome = withContext(Dispatchers.IO) { ModeDetector.run(this@detectMode, if (decisive) 1 else ModeDecider.NEED_IN_ROW) }
     if (decisive) {
@@ -235,6 +247,7 @@ internal suspend fun PhoenixVpnService.detectMode(force: Boolean = false, decisi
         if (outcome.switchedTo != null) annulProvisional(provSince, "блокировка оказалась другой")
         storage.log("MODE: определение ${if (outcome.switchedTo != null) "поправило подсказку" else "подтвердило подсказку"} — режим «${storage.mode.title}»")
     }
+    if (ModeDecider.modeOf(outcome.type) != null) ModeDetector.pace.record(NetInfo.place(this), outcome.type.name) // неясный итог интервал не растит
     if (outcome.switchedTo != null) PlanBus.notifyChanged() // режим сменился — данные теперь из другой папки
 }
 
@@ -264,3 +277,49 @@ private fun PhoenixVpnService.netWhyTail(old: String, new: String): String = try
     val air = try { android.provider.Settings.Global.getInt(contentResolver, android.provider.Settings.Global.AIRPLANE_MODE_ON, 0) == 1 } catch (_: Throwable) { null }
     NetWhy.text(old, new, wifi, air)
 } catch (_: Throwable) { "" }
+
+// --- Работа без сети (шаг 37, BATTERY_AUDIT №1). Решение «можно ли» — NetGate (чистая функция), здесь только проводка. ---
+
+internal fun PhoenixVpnService.netNone(): Boolean = NetInfo.kind(this) == NetInfo.Kind.NONE
+
+/**
+ * Автоматические проверки: true — сети нет, проверку пропустить. При первом входе в паузу одна строка в журнале,
+ * счётчик неудач обнуляется (без сети сервер ни при чём), статус «нет сети» (серое уведомление).
+ * Если сеть уже есть, а пауза шла, — выходим из неё (см. [resumeAfterNoNetwork]).
+ */
+internal fun PhoenixVpnService.pauseIfNoNetwork(): Boolean {
+    if (NetGate.decide(netNone(), screenOn = true, manual = false, needsScreen = false) == NetGate.Verdict.NO_NETWORK) {
+        if (netPause.enter(System.currentTimeMillis())) {
+            storage.log("NET: сети нет — проверки на паузе")
+            failures = 0
+            ModeDetector.pace.reset()
+            if (VpnState.status.value.phase == VpnPhase.CONNECTED) {
+                VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = tr("нет связи: у телефона нет сети"), link = mainLink, sub = VpnSub.NO_NETWORK))
+            }
+        }
+        return true
+    }
+    resumeAfterNoNetwork()
+    return false
+}
+
+/** Сеть вернулась: одна строка в журнале; true — пауза действительно была (тогда сразу нужна одна проверка). */
+internal fun PhoenixVpnService.resumeAfterNoNetwork(): Boolean {
+    val minutes = netPause.leave(System.currentTimeMillis()) ?: return false
+    storage.log("NET: сеть есть — проверки возобновлены (пауза $minutes мин)")
+    failures = 0
+    return true
+}
+
+/**
+ * Начало ручного действия («Не работает», «Сменить сервер»): сбрасывает рост интервала определения режима;
+ * без сети серверы не перебирает, а показывает «нет сети». true — действие отклонено.
+ */
+internal fun PhoenixVpnService.refuseManualWithoutNetwork(tag: String): Boolean {
+    ModeDetector.pace.reset()
+    if (NetGate.decide(netNone(), screenOn = true, manual = true, needsScreen = false) != NetGate.Verdict.NO_NETWORK) return false
+    storage.log("$tag: нет сети — серверы не перебираю")
+    VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = tr("нет связи: у телефона нет сети"), link = mainLink, sub = VpnSub.NO_NETWORK))
+    showForeground(mainTitle.ifBlank { "Phoenix" }, tr("нет связи: у телефона нет сети"))
+    return true
+}

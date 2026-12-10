@@ -30,6 +30,22 @@ object NetInfo {
         return best
     }
 
+    /**
+     * Оценка системы для скорости настоящей сети (без VPN), кбит/с; 0 — неизвестно. Разрешений не требует.
+     * Нужна кнопке «Медленно»: у 2G и слабой 3G оценка мала, и винить сервер не за что.
+     */
+    @Suppress("DEPRECATION")
+    fun linkDownKbps(context: Context): Int {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return 0
+        var best = 0
+        for (n in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(n) ?: continue
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+            best = maxOf(best, caps.linkDownstreamBandwidthKbps)
+        }
+        return best
+    }
+
     /** Wi-Fi или кабель: можно без опаски качать данные для замеров скорости. */
     fun isUnmetered(context: Context): Boolean = kind(context).let { it == Kind.WIFI || it == Kind.ETHERNET }
 

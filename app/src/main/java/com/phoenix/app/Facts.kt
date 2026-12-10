@@ -9,7 +9,7 @@ object Facts {
      * Версия, к выпуску которой факты последний раз сверены с кодом (традиция каждого выпуска, docs/RELEASE_CHECKLIST.md, пункт Б).
      * `tools/release-check.sh` сравнивает её с versionName: не совпало — факты не пересмотрены.
      */
-    const val REVIEWED_FOR = "3.9.69"
+    const val REVIEWED_FOR = "3.9.70"
 
     val ALL: List<String> = listOf(
         // подключение и серверы

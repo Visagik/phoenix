@@ -119,6 +119,7 @@ object ModeDetector {
 
     private fun measureOnce(context: Context?): Measured {
         val urls = BlockDetector.FOREIGN + BlockDetector.RUSSIAN
+        RadioLog.add(RadioCounter.Kind.DETECT, requests = urls.size)
         val why = java.util.concurrent.ConcurrentHashMap<String, String>()
         val epoch = NetEpoch.id
         val net = context?.let { physicalNetwork(it) }
@@ -203,12 +204,41 @@ object ModeDetector {
     }
 
     /** Одно определение; режим меняется только после нескольких одинаковых подряд (и если включено автоопределение). */
+    /** Шаг 40, п. 6: идёт ли определение; предупреждения о сети (см. [DetectGate]). */
+    private val running = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var warnAt = 0L
+    @Volatile private var warnPlace = ""
+
+    /** «Сеть пропадёт» или «Wi-Fi без интернета»: определять в этой сети не раньше, чем через [DetectGate.QUIET_MS] без новых предупреждений. */
+    fun noteWarning(place: String) { warnAt = System.currentTimeMillis(); warnPlace = place }
+
+    fun verdict(context: Context): DetectGate.Verdict =
+        DetectGate.decide(running.get(), System.currentTimeMillis(), warnAt, warnPlace, NetInfo.place(context))
+
+    /** Сбой связи сбрасывает рост интервала, если он не вызван предупреждением о сети. */
+    fun resetPaceOnFailure(context: Context) {
+        if (DetectGate.resetsPace(System.currentTimeMillis(), warnAt, warnPlace, NetInfo.place(context))) pace.reset()
+    }
+
     /** Номер последнего запущенного определения (Д2): отменённый замер не прерывается и не должен записывать результат. */
     private val runSeq = java.util.concurrent.atomic.AtomicLong()
+
+    /** Интервал между определениями растёт, пока результат тот же в той же сети (5 → 10 → 20 мин). */
+    val pace = DetectPace.State()
 
     fun run(context: Context, need: Int = ModeDecider.NEED_IN_ROW, ignoreHold: Boolean = false): Outcome {
         // Lite: режим всегда «Чёрные списки», определение не запускается (нет замеров и строк DETECT)
         if (LiteProfile.ON) return Outcome(BlockType.UNKNOWN, ProbeCounts(0, 0, 0, 0), null, "Lite: режим фиксирован")
+        // одно определение за раз: идущее не вытесняем новым (раньше «замер устарел (запущен новый) — не засчитываю»)
+        if (!running.compareAndSet(false, true)) {
+            val text = "определение уже идёт — новое не запускаю"
+            if (muteDetect.shouldLog("detect-busy", text, System.currentTimeMillis())) Storage(context).log("DETECT: $text")
+            return Outcome(BlockType.UNKNOWN, ProbeCounts(0, 0, 0, 0), null, text)
+        }
+        try { return runGuarded(context, need, ignoreHold) } finally { running.set(false) }
+    }
+
+    private fun runGuarded(context: Context, need: Int, ignoreHold: Boolean): Outcome {
         val startNet = NetInfo.label(context) // сеть к началу замера: к записи она могла смениться
         val my = runSeq.incrementAndGet()
         val settings = AppSettings(context)
@@ -226,6 +256,7 @@ object ModeDetector {
         val nominalWifi = NetInfo.kind(context) == NetInfo.Kind.WIFI
         val nowMs = System.currentTimeMillis()
         if (onCellular && nominalWifi) { if (mismatchSince == 0L) mismatchSince = nowMs } else mismatchSince = 0L
+        if (onCellular && nominalWifi) noteWarning(netEnd)
         if (NetMismatch.ignore(onCellular, nominalWifi, mismatchSince, nowMs)) {
             val text = "Wi-Fi без интернета, замер шёл по мобильной сети — режим не меняю и сеть не запоминаю"
             if (muteDetect.shouldLog("detect-mismatch", text, nowMs)) storage.log("DETECT: $text (зарубежных ${counts.foreignOk}/${counts.foreignTotal}, российских ${counts.ruOk}/${counts.ruTotal})")
@@ -288,7 +319,7 @@ object ModeDetector {
         // та же строка подряд — не чаще раза в 30 минут (смена режима или сети меняет текст и пишется сразу)
         // какие российские адреса не открылись и почему (в строке на экране этого нет): для разбора «российских 3 из 4» (Д1)
         val ruFail = measured.failedWithWhy(BlockDetector.RUSSIAN).takeIf { it.isNotEmpty() && counts.ruOk < counts.ruTotal }?.let { "; не открылись: $it" } ?: ""
-        if (muteDetect.shouldLog("detect", text, System.currentTimeMillis())) Storage(context).log("DETECT: $text$ruFail" + SwitchTiming.netShiftNote(startNet, NetInfo.label(context)))
+        if (muteDetect.shouldLog("detect", text, System.currentTimeMillis())) Storage(context).log("DETECT: $text$ruFail" + SwitchTiming.netShiftNote(startNet, NetInfo.label(context)) + "; следующий замер через ${pace.peek(netStart, type.name) / 60_000} мин")
         return Outcome(type, counts, switched, text)
     }
 }

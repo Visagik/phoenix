@@ -315,6 +315,7 @@ fun MainScreen(vm: MainViewModel = viewModel()) {
         onDone = { onboarding = false; introForce = false; introTail = false },
         onOpenTargets = { onboarding = false; introReturn = true; inServers = false; inSettings = true; page = Page.TARGETS },
         onOpenTips = { onboarding = false; introReturn = true; inServers = false; inSettings = true; page = Page.TIPS },
+        withFinal = freshInstall || introForce,
     ) else Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {

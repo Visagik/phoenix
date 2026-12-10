@@ -79,6 +79,25 @@ fun BackupPage(vm: MainViewModel) {
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) vm.importBackup(uri)
     }
+    var snapLog by remember { mutableStateOf(false) }
+    val snapshot = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) vm.saveSnapshot(uri, snapLog)
+    }
+    val pending by vm.snapshotPending.collectAsStateWithLifecycle()
+    pending?.let { p ->
+        AlertDialog(
+            onDismissRequest = { vm.cancelSnapshotRestore() },
+            title = { Text(tr("Восстановить полный снимок?")) },
+            text = {
+                Text(
+                    tr("Текущие серверы, проверки и настройки будут заменены снимком от {}", p.manifest.date.take(10)) +
+                        (if (p.decision.text.isNotBlank()) "\n\n" + tr(p.decision.text, *p.decision.args.toTypedArray()) else ""),
+                )
+            },
+            confirmButton = { Button(onClick = { vm.confirmSnapshotRestore() }) { Text(tr("Заменить")) } },
+            dismissButton = { OutlinedButton(onClick = { vm.cancelSnapshotRestore() }) { Text(tr("Отмена")) } },
+        )
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
         Text(tr("Резервная копия"), style = MaterialTheme.typography.titleMedium)
         Hint(
@@ -93,6 +112,12 @@ fun BackupPage(vm: MainViewModel) {
         Hint(
             tr("Импорт ничего не стирает: списки объединяются (чёрный список источников только пополняется), цели добавляются к имеющимся, одиночные настройки берутся из файла. Файл текстовый, его можно открыть и посмотреть. В нём могут быть ссылки на ваши источники — не отправляйте его посторонним.")
         )
+        Spacer(Modifier.height(12.dp))
+        Text(tr("Полный снимок"), style = MaterialTheme.typography.titleSmall)
+        Hint(tr("Все серверы с проверками и настройки целиком — для переноса на другой телефон или переустановки. Восстановление заменяет данные, а не объединяет; для него выберите файл снимка кнопкой «Импорт из файла»."))
+        Hint(tr("В снимке ваши серверы и подписки — не пересылайте его другим"))
+        SwitchRow(tr("С журналом"), tr("Добавить журнал работы (файл станет больше)."), snapLog) { snapLog = it }
+        Button(onClick = { snapshot.launch("phoenix-snapshot-" + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) + ".zip") }) { Text(tr("Сохранить полный снимок")) }
         // автокопия: раз в неделю во внутреннюю память, последние три
         val abContext = LocalContext.current
         val abSettings = remember { AppSettings(abContext) }

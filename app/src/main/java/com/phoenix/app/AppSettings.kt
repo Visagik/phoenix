@@ -84,6 +84,16 @@ class AppSettings(context: Context, private val scope: Scope = Scope.AUTO) {
         get() = prefs.getBoolean("bg_wifi_only", false)
         set(v) = prefs.edit().putBoolean("bg_wifi_only", v).apply()
 
+    /** Исключение из оптимизации батареи когда-то действовало (шаг 43): без этого предупреждение о его потере не показываем. */
+    var batteryExemptEver: Boolean
+        get() = prefs.getBoolean("battery_exempt_ever", false)
+        set(v) = prefs.edit().putBoolean("battery_exempt_ever", v).apply()
+
+    /** Когда последний раз показали уведомление о потере исключения (не чаще раза в сутки). */
+    var batteryNoticeAt: Long
+        get() = prefs.getLong("battery_notice_at", 0L)
+        set(v) = prefs.edit().putLong("battery_notice_at", v).apply()
+
     /** Суточный лимит фоновых проверок по мобильной сети, МБ; 0 — без лимита (см. [BackgroundBudget]). */
     var mobileBudgetMb: Int
         get() = BackgroundBudget.clampMb(prefs.getInt("bg_mobile_mb", BackgroundBudget.DEFAULT_MB))
@@ -319,6 +329,26 @@ class AppSettings(context: Context, private val scope: Scope = Scope.AUTO) {
     var lastSuccessAt: Long
         get() = prefs.getLong("last_success_at", 0L)
         set(v) = prefs.edit().putLong("last_success_at", v).apply()
+
+    /** Когда показана первая карточка обучения (мс); сбрасывается в 0, когда записана метрика ONBOARD о первом подключении. */
+    var onboardStartedAt: Long
+        get() = prefs.getLong("onboard_started_at", 0L)
+        set(v) = prefs.edit().putLong("onboard_started_at", v).apply()
+
+    /** Когда последний раз делали запас белых (мс) — не чаще раза в сутки. */
+    var whiteReserveAt: Long
+        get() = prefs.getLong("white_reserve_at", 0L)
+        set(v) = prefs.edit().putLong("white_reserve_at", v).apply()
+
+    /** Когда последний раз показано «в белых нет рабочих серверов» (мс) — не чаще раза в час. */
+    var whiteWarnAt: Long
+        get() = prefs.getLong("white_warn_at", 0L)
+        set(v) = prefs.edit().putLong("white_warn_at", v).apply()
+
+    /** Когда последний раз полная перепроверка обновила серии «мало живых» у источников (мс) — не чаще раза в сутки. */
+    var lowShareDay: String
+        get() = prefs.getString("low_share_day", "") ?: ""
+        set(v) = prefs.edit().putString("low_share_day", v).apply()
 
     /** Когда последний раз запускалась полная перепроверка конфигов (мс). */
     var lastRecheckAt: Long

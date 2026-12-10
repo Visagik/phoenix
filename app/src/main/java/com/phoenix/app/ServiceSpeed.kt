@@ -184,6 +184,12 @@ internal fun PhoenixVpnService.probeSpeed(): Double? {
  */
 internal suspend fun PhoenixVpnService.slowFailover(oldMbps: Double) = opLock.withLock {
     if (!wantRunning || homeLink != null) return@withLock
+    val nowMs = System.currentTimeMillis()
+    if (nowMs < slowPauseUntil) { // прошлые поиски ничего не нашли: не ищем каждую минуту
+        if (!slowPauseLogged) { slowPauseLogged = true; storage.log("SLOW: быстрее не нашлось ${slowFailRow} раз подряд — следующий поиск через ${(slowPauseUntil - nowMs) / 60_000} мин") }
+        return@withLock
+    }
+    slowPauseLogged = false
     val origTitle = mainTitle
     val origLink = mainLink
     recordHist(origLink, false, oldMbps)
@@ -194,18 +200,40 @@ internal suspend fun PhoenixVpnService.slowFailover(oldMbps: Double) = opLock.wi
     val ordered = SearchPool.build(this, storage)
         .filter { XrayConfig.supports(it.link) && it.identity != currentId && (it.host.isEmpty() || it.host != currentHost) }
     val sink = SearchSink(storage, this)
+    val net = NetInfo.label(this)
+    val knownSpeeds = withContext(Dispatchers.IO) { SpeedFill.view(storage, net) }
+    // сначала те, чья скорость в этой сети уже известна и заметно выше: искать живых заново не нужно
+    val preknown = ordered.filter { (knownSpeeds[it.identity] ?: -1.0) > 0.0 && SlowMonitor.betterEnough(knownSpeeds[it.identity]!!, oldMbps, slow.minMbps) }
+        .sortedByDescending { knownSpeeds[it.identity]!! }.take(2)
     VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = tr("скорость мала — ищу сервер быстрее…"), link = mainLink, sub = VpnSub.SEARCHING))
-    val found = withContext(Dispatchers.IO) { searchFor(ordered, want = 4, budgetMs = PhoenixVpnService.SLOW_SEARCH_BUDGET_MS, sink = sink) }
+    val found = if (preknown.isNotEmpty()) preknown.map { Found(it, 0L) }
+        else withContext(Dispatchers.IO) { searchFor(ordered, want = 4, budgetMs = PhoenixVpnService.SLOW_SEARCH_BUDGET_MS, sink = sink) }
     sink.flush()
     val measured = ArrayList<Pair<Found, Double>>()
-    for (f in found) {
+    if (preknown.isNotEmpty()) {
+        for (f in found) measured += f to knownSpeeds[f.cand.identity]!!
+        storage.log("SLOW: в этой сети уже измерено быстрее: ${found.size} — пробую их без поиска")
+    } else for (f in found) {
         if (!wantRunning) return@withLock
         val r = withContext(Dispatchers.IO) { SpeedRunner.run(this@slowFailover, f.cand.link, maxMs = 4_000, maxBytes = 400_000) }
         if (r != null) energySpeedBytes(r.bytes)
         recordHist(f.cand.link, r != null && r.mbps >= slow.minMbps, r?.mbps ?: -1.0)
+        if (r != null) SpeedFill.record(storage, f.cand.identity, net, r.mbps, r.bytes)
         val nm = rows.firstOrNull { it.raw == f.cand.link }?.displayName ?: f.cand.identity
         storage.log("SLOW: кандидат [$nm] задержка ${f.ms} мс, скорость ${r?.let { "%.2f".format(java.util.Locale.US, it.mbps) + " Мбит/с" } ?: "не измерена"}")
         if (r != null) measured += f to r.mbps
+    }
+    // поиск живых мало что дал: домеряем следующую порцию неизмеренных из верха рейтинга (живые по свежим проверкам)
+    if (measured.none { SlowMonitor.betterEnough(it.second, oldMbps, slow.minMbps) } && wantRunning) {
+        val tried = found.map { it.cand.identity }.toSet() + currentId
+        val more = SpeedBook.toMeasure(ordered.filter { it.alive && !it.deadMark }, knownSpeeds, SpeedBook.MORE_BATCH, tried)
+        for (c in more) {
+            if (!wantRunning) return@withLock
+            val r = withContext(Dispatchers.IO) { SpeedRunner.run(this@slowFailover, c.link, maxMs = 4_000, maxBytes = 800_000) }
+            if (r != null) { energySpeedBytes(r.bytes); SpeedFill.record(storage, c.identity, net, r.mbps, r.bytes) } else SpeedFill.record(storage, c.identity, net, 0.0, 0, failed = true)
+            if (r != null) measured += Found(c, 0L) to r.mbps
+        }
+        if (more.isNotEmpty()) storage.log("SLOW: домерено ${more.size} из верха рейтинга, подходящих ${measured.count { SlowMonitor.betterEnough(it.second, oldMbps, slow.minMbps) }}")
     }
     // лучшие по скорости первыми; подходят только заметно быстрее нынешнего
     val candidates = measured.sortedByDescending { it.second }.filter { SlowMonitor.betterEnough(it.second, oldMbps, slow.minMbps) }.take(2)
@@ -225,6 +253,7 @@ internal suspend fun PhoenixVpnService.slowFailover(oldMbps: Double) = opLock.wi
             setConnected("скорость была мала — сменил сервер (теперь ${"%.1f".format(java.util.Locale.US, mbps)} Мбит/с)")
             storage.log("VPN: из-за низкой скорости переключился на [$mainTitle] (${"%.2f".format(java.util.Locale.US, mbps)} Мбит/с, прежний $origTitle: ${"%.2f".format(java.util.Locale.US, oldMbps)})")
             switched = true
+            slowFailRow = 0; slowPauseUntil = 0L
             break
         }
         // быстрый по замеру, но через туннель не работает: не оставляем, помечаем и пробуем следующий
@@ -232,6 +261,8 @@ internal suspend fun PhoenixVpnService.slowFailover(oldMbps: Double) = opLock.wi
         storage.log("SLOW: [$name] быстрый по замеру, но через туннель связи нет — отклонён")
     }
     if (!switched) {
+        slowFailRow++
+        slowPauseUntil = System.currentTimeMillis() + SpeedBook.searchPause(slowFailRow)
         if (mainLink != origLink || controller?.isRunning != true) {
             try {
                 withContext(Dispatchers.IO) { reloadCore(origLink) }

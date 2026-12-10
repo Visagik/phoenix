@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.dp
 /** Бегущая строка вверху главного экрана: один факт о Phoenix за раз; если не помещается — едет по кругу. Нажатие — следующий факт. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun FactTicker() {
+fun FactTicker(animate: Boolean = true) {
     var index by remember { mutableIntStateOf(Facts.pick(Math.random())) }
     Text(
         tr(Facts.ALL[index]),
@@ -27,6 +27,6 @@ fun FactTicker() {
         maxLines = 1,
         softWrap = false,
         modifier = Modifier.fillMaxWidth().clickable { index = Facts.next(index) }.padding(horizontal = 16.dp, vertical = 8.dp)
-            .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, velocity = 40.dp),
+            .basicMarquee(iterations = AnimPolicy.marqueePasses(animate), initialDelayMillis = 1500, velocity = 40.dp),
     )
 }

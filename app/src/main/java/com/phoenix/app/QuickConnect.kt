@@ -41,13 +41,16 @@ object QuickConnect {
         if (rows.isEmpty()) return emptyList()
         val checks = CheckStore(storage.checksFile).load()
         val ranked = Ranking.rank(
-            Ranking.candidates(rows, checks, history = storage.historyView(context), mode = storage.mode, priority = storage.priorityView(), svcIds = storage.selectedServiceIds())
+            SpeedBook.overlay(Ranking.candidates(rows, checks, history = storage.historyView(context), mode = storage.mode, priority = storage.priorityView(), svcIds = storage.selectedServiceIds()), speeds(context, storage))
         ).filter { XrayConfig.supports(it.link) }
         val last = pickIn(context, storage)?.link
         val names = rows.associate { it.raw to it.displayName }
         val good = try { LastGoodStore.of(java.io.File(storage.base, "lastgood.tsv")).get(NetInfo.label(context), storage.mode.name, System.currentTimeMillis()) } catch (_: Throwable) { null }
         return QuickOrder.order(ranked, last, limit, good).map { Pick(it, names[it] ?: "Phoenix") }
     }
+
+    /** Свежие скорости серверов в этой сети: при выборе сервера учитываются, когда известны, а не только задержка. */
+    private fun speeds(context: Context, storage: Storage): Map<String, Double> = try { SpeedFill.view(storage, NetInfo.label(context)) } catch (_: Throwable) { emptyMap() }
 
     /** @return пара (ссылка, название) либо null, если подключаться не к чему */
     fun pick(context: Context): Pair<String, String>? = pickEx(context)?.let { it.link to it.title }
@@ -68,7 +71,7 @@ object QuickConnect {
         }
         if (rows.isEmpty()) return null
         val checks = CheckStore(storage.checksFile).load()
-        val best = Ranking.rank(Ranking.candidates(rows, checks, history = storage.historyView(context), mode = storage.mode, priority = storage.priorityView(), svcIds = storage.selectedServiceIds()))
+        val best = Ranking.rank(SpeedBook.overlay(Ranking.candidates(rows, checks, history = storage.historyView(context), mode = storage.mode, priority = storage.priorityView(), svcIds = storage.selectedServiceIds()), speeds(context, storage)))
             .firstOrNull { XrayConfig.supports(it.link) } ?: return null
         return Pick(best.link, rows.firstOrNull { it.raw == best.link }?.displayName ?: "Phoenix")
     }

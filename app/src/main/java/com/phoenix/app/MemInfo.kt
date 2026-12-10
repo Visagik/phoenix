@@ -10,7 +10,10 @@ object MemInfo {
         val maxMb = rt.maxMemory() / MB
         val nativeMb = android.os.Debug.getNativeHeapAllocatedSize() / MB
         val info = android.os.Debug.MemoryInfo().also { android.os.Debug.getMemoryInfo(it) }
-        "MEM: $tag — куча Java $heapMb из $maxMb МБ, нативная $nativeMb МБ, всего PSS ${info.totalPss / 1024} МБ"
+        // для своего процесса — Debug.getMemoryInfo; если он отдал 0 (на новых Android бывает), пробуем Debug.getPss (кБ), иначе пишем «н/д», а не 0
+        var pssKb = info.totalPss.toLong()
+        if (pssKb <= 0L) pssKb = try { android.os.Debug.getPss() } catch (_: Throwable) { 0L }
+        "MEM: $tag — куча Java $heapMb из $maxMb МБ, нативная $nativeMb МБ, ${MemText.pss(pssKb)}"
     } catch (e: Throwable) {
         "MEM: $tag — не удалось измерить (${e.javaClass.simpleName})"
     }

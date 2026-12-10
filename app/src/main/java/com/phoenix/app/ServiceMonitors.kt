@@ -26,7 +26,7 @@ internal fun PhoenixVpnService.launchHealthMonitor(): Job = scope.launch {
         try {
             val pm = getSystemService(PowerManager::class.java)
             val screenOn = pm == null || pm.isInteractive
-            val plannedMs = HealthPace.nextDelay(screenOn, if (outage.active) maxOf(failures, 1) else failures, calm, hot = PowerInfo.hot(this@launchHealthMonitor), lowBattery = PowerInfo.lowBattery(this@launchHealthMonitor), mobile = NetInfo.kind(this@launchHealthMonitor) == NetInfo.Kind.MOBILE)
+            val plannedMs = HealthPace.nextDelay(screenOn, if (outage.active) maxOf(failures, 1) else failures, calm, hot = PowerInfo.hot(this@launchHealthMonitor), lowBattery = PowerInfo.lowBattery(this@launchHealthMonitor), mobile = NetInfo.kind(this@launchHealthMonitor) == NetInfo.Kind.MOBILE, noNetwork = netPause.active)
             val e0 = android.os.SystemClock.elapsedRealtime(); val u0 = android.os.SystemClock.uptimeMillis()
             delay(plannedMs)
             try {
@@ -46,6 +46,11 @@ internal fun PhoenixVpnService.launchHealthMonitor(): Job = scope.launch {
                     }
                 }
             } catch (_: Throwable) { }
+            try { RadioLog.tick(this@launchHealthMonitor, storage, screenOn) } catch (_: Throwable) {}
+            if (SearchRecheck.runDeferred(recheckAfterSearch, NetInfo.kind(this@launchHealthMonitor) == NetInfo.Kind.MOBILE, screenOn)) {
+                recheckAfterSearch = false
+                if (Recheck.enqueueIfDue(this@launchHealthMonitor, storage.mode, urgent = true)) storage.log("VPN: запустил отложенную полную перепроверку (Wi-Fi или экран включён)")
+            }
             ExitStatePublisher.update(this@launchHealthMonitor, storage.mode) // сеть и экран к этому часу могли смениться; в систему уходит только изменившаяся строка
             if (storage.mode != connectedMode) PlanBus.notifyChanged() // режим сменили: перенесём подключение
             if (screenOn) try { ActivityStore.get(this@launchHealthMonitor).recordActive() } catch (_: Throwable) {}
@@ -77,7 +82,7 @@ internal fun PhoenixVpnService.launchHealthMonitor(): Job = scope.launch {
 internal fun PhoenixVpnService.launchNotifyToneMonitor(): Job = scope.launch {
     VpnState.status.collect { st ->
         if (!wantRunning || st.phase == VpnPhase.IDLE || st.phase == VpnPhase.ERROR) return@collect
-        val tone = NotifyTone.of(st.phase == VpnPhase.CONNECTED, st.phase == VpnPhase.CONNECTING, st.note, st.sub)
+        val tone = NotifyTone.of(st.phase, st.sub)
         val text = st.note.ifBlank { lastNotifText }
         if (lastNotifTitle.isNotEmpty() && NotifyTone.needsRefresh(tone, lastTone, text, lastNotifText)) {
             showForeground(lastNotifTitle, text, tone)
@@ -130,7 +135,7 @@ internal fun PhoenixVpnService.launchModeMonitor(): Job = scope.launch {
             delay(60_000L)
             val pm = getSystemService(PowerManager::class.java)
             if (pm != null && !pm.isInteractive) continue
-            if (System.currentTimeMillis() - lastDetectAt >= PhoenixVpnService.DETECT_PERIOD_MS) detectMode()
+            if (System.currentTimeMillis() - lastDetectAt >= ModeDetector.pace.current()) detectMode()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -196,6 +201,22 @@ internal fun PhoenixVpnService.launchSpeedMonitor(): Job = scope.launch {
     }
 }
 
+// 4а) Скорость серверов: пока телефон не нужен (Wi-Fi, зарядка или экран выключен) понемногу домеряем верх рейтинга, чтобы
+//     «Медленно», авто-смена и подключение выбирали по известной скорости (SpeedBook). Мобильная сеть — только по нажатию.
+internal fun PhoenixVpnService.launchSpeedFillMonitor(): Job = scope.launch {
+    delay(2 * 60_000L)
+    while (true) {
+        try {
+            if (wantRunning) withContext(Dispatchers.IO) { SpeedFill.fill(this@launchSpeedFillMonitor, storage); SpeedFill.dailyLog(this@launchSpeedFillMonitor, storage) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            storage.log("ERROR: набор замеров скорости: ${e.javaClass.simpleName}: ${e.message}")
+        }
+        delay(SpeedBook.FILL_PAUSE_MS)
+    }
+}
+
 // ---- наблюдение за туннелем ----
 
 internal fun PhoenixVpnService.startMonitors() {
@@ -212,6 +233,7 @@ internal fun PhoenixVpnService.startMonitors() {
     jobs += launchIpv6Check()
     jobs += launchTargetRoutesMonitor()
     jobs += launchSpeedMonitor()
+    jobs += launchSpeedFillMonitor()
 
     monitors = jobs
     registerNetwork()

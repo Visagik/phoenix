@@ -48,7 +48,7 @@ internal fun PhoenixVpnService.logEnvironment() {
         val version = packageManager.getPackageInfo(packageName, 0).versionName
         val fw = try { Background.firmware().text() } catch (_: Throwable) { "прошивка неизвестна" }
         storage.log(
-            "ENV: Phoenix $version · $fw · сеть ${NetInfo.label(this)} · автопереподключение ${if (settings.autoReconnect) "вкл" else "выкл"}, " +
+            "ENV: Phoenix $version · сборка ${if (BuildConfig.DEBUG) "debug" else "release"} · $fw · сеть ${NetInfo.label(this)} · автопереподключение ${if (settings.autoReconnect) "вкл" else "выкл"}, " +
                 "смена при низкой скорости ${if (settings.slowSwitch) "вкл (порог ${"%.1f".format(java.util.Locale.US, settings.slowMinMbps)} Мбит/с)" else "выкл"}, " +
                 "политика целей «${settings.globalPolicy.title}», автоопределение режима ${if (settings.autoMode) "вкл" else "выкл"}" +
                 BgLimits.envText(BgLimitsProbe.read(this, if (Build.VERSION.SDK_INT >= 29) (if (isAlwaysOn) 1 else 0) else -1).also { BgLimitsProbe.remember(it) })

@@ -431,7 +431,7 @@ fun ConnectionPage(vm: MainViewModel) {
     if (dnsTrialAt > 0L) {
         var now by remember(dnsTrialAt) { mutableStateOf(System.currentTimeMillis()) }
         LaunchedEffect(dnsTrialAt) {
-            while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(500) }
+            while (true) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1_000) }
         }
         AlertDialog(
             onDismissRequest = { },

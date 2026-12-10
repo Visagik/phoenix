@@ -242,6 +242,13 @@ fun SourcesTab(vm: MainViewModel) {
     var newBlack by remember { mutableStateOf("") }
 
     val statByUrl = remember(stats) { stats.associateBy { it.url } }
+    // шаг 38, п. 8: источники, у которых доля живых < 3 % три проверки подряд (уходят в конец очереди)
+    val lowShare = remember(stats, mode) {
+        try {
+            val f = Storage(context, mode).lowShareFile
+            if (f.exists()) LowShare.flagged(LowShare.decode(f.readText())) else emptySet()
+        } catch (_: Throwable) { emptySet() }
+    }
     val linkRows = remember(statByUrl, mine, prios) {
         (statByUrl.keys + mine).distinct()
             .sortedWith(compareByDescending<String> { prios[it] ?: 0 }.thenByDescending { u -> statByUrl[u]?.percent ?: -2 })
@@ -294,7 +301,7 @@ fun SourcesTab(vm: MainViewModel) {
             val st = statByUrl[url]
             SourceRow(
                 url = url,
-                note = st?.text() ?: tr("ещё не скачивалась"),
+                note = (st?.text() ?: tr("ещё не скачивалась")) + if (url in lowShare) " · " + tr("мало живых") else "",
                 level = prios[url] ?: SourcePriority.NORMAL,
                 onLevel = { vm.setSourcePriority(url, it) },
             )

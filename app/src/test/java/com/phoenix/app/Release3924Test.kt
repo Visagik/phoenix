@@ -52,10 +52,10 @@ class Release3924Test {
     }
 
     @Test fun notifyTones() {
-        assertEquals(NotifyTone.GREEN, NotifyTone.of(true, false, ""))
-        assertEquals(NotifyTone.YELLOW, NotifyTone.of(false, true, ""))
-        assertEquals(NotifyTone.YELLOW, NotifyTone.of(true, false, "ищу рабочий сервер среди 40…"))
-        assertEquals(NotifyTone.RED, NotifyTone.of(true, false, "нет связи через этот сервер"))
+        assertEquals(NotifyTone.GREEN, NotifyTone.of(VpnPhase.CONNECTED))
+        assertEquals(NotifyTone.YELLOW, NotifyTone.of(VpnPhase.CONNECTING))
+        assertEquals(NotifyTone.YELLOW, NotifyTone.of(VpnPhase.CONNECTED, VpnSub.SEARCHING))
+        assertEquals(NotifyTone.RED, NotifyTone.of(VpnPhase.CONNECTED, VpnSub.BROKEN))
     }
 
     @Test fun clockSkew() {

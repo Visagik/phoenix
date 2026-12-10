@@ -87,6 +87,7 @@ internal suspend fun PhoenixVpnService.healthy(): Boolean = withContext(Dispatch
 /** Проверка туннеля «одна за раз»: экран, смена сети и таймер в одну секунду не запускают три одинаковые проверки. */
 internal suspend fun PhoenixVpnService.checkHealthOnce(force: Boolean = false) {
     if (!flight.tryEnter("health")) return
+    RadioLog.add(RadioCounter.Kind.HEALTH)
     statTick()
     try {
         checkHealth(force)
@@ -97,6 +98,9 @@ internal suspend fun PhoenixVpnService.checkHealthOnce(force: Boolean = false) {
 
 internal suspend fun PhoenixVpnService.checkHealth(force: Boolean = false) {
     if (!wantRunning) return
+    // шаг 42, п. 5: ждём следующий поиск на мёртвом сервере — плановая проверка не чаще раза в минуту
+    if (DeadWait.skipCheck(force, System.currentTimeMillis(), deadWaitUntil)) return
+    if (pauseIfNoNetwork()) return // нет сети: ни проверок, ни перебора серверов, ни роста счётчика неудач
     val genBefore = coreGen
     if (opLock.isLocked) {
         // идёт подключение, смена сервера или перезапуск ядра: проверка в этот момент ловит «ядро не работает»/ECONNREFUSED — это не отказ сервера (журнал 06.11 06:08)
@@ -105,6 +109,7 @@ internal suspend fun PhoenixVpnService.checkHealth(force: Boolean = false) {
         return
     }
     if (healthy()) {
+        searchEmpty = false; deadWaitUntil = 0L; narrowNext = false
         if (failures > 0 || outage.active || VpnState.status.value.note.isNotEmpty()) {
             if (failures > 0) storage.log("HEALTH: связь через [$mainTitle] восстановилась (неудач было $failures), сеть ${NetInfo.label(this)}")
             // перерыв, открытый неудачным поиском сервера, кончился: считаем до возврата связи, а не до следующей смены (журнал 20.11: «1200 с», хотя связь возвращалась)
@@ -133,6 +138,7 @@ internal suspend fun PhoenixVpnService.checkHealth(force: Boolean = false) {
     }
     outage.fail(System.currentTimeMillis())
     failures++
+    ModeDetector.resetPaceOnFailure(this) // сбой связи: определение режима снова чаще (кроме сбоя после предупреждения о сети)
     storage.log(
         "HEALTH: нет связи через [$mainTitle], неудача $failures, ядро ${if (controller?.isRunning == true) "работает" else "не работает"}, " +
             "сеть ${NetInfo.label(this)}, режим ${storage.mode.title}" + (if (homeLink != null) ", идёт сервер для приложения" else "") +
@@ -174,9 +180,17 @@ internal suspend fun PhoenixVpnService.checkHealth(force: Boolean = false) {
         directAheadAt = System.currentTimeMillis()
         directAhead = scope.async(Dispatchers.IO) { BlockDetector.classify(ModeDetector.measureConfirmed(this@checkHealth)) == BlockType.OFFLINE }
     }
+    if (DeadWait.active(searchEmpty, nextFailoverAt, System.currentTimeMillis())) {
+        // единичная неудача, пока ждём следующий поиск: тройку подтверждений не гоняем, следующая проверка через минуту (восстановление ловится при ней же)
+        deadWaitUntil = System.currentTimeMillis() + DeadWait.INTERVAL_MS
+        failures = 0
+        return
+    }
     if (failures < HealthGate.failuresNeeded(mobileNow)) {
-        // Подтвердим быстрее: следующая проверка через несколько секунд.
-        delay(4_000)
+        // Подтвердим быстрее: следующая проверка через несколько секунд; на мобильной сети с выключенным экраном — через 20 с
+        // (шаг 40, п. 9): число неудач до решения о смене сервера то же, позже только по времени
+        val pmNow = getSystemService(android.os.PowerManager::class.java)
+        delay(MobileEconomy.confirmDelayMs(mobileNow, pmNow?.isInteractive != false, PowerInfo.charging(this)))
         checkHealth(force = true)
         return
     }
@@ -270,6 +284,7 @@ internal suspend fun PhoenixVpnService.checkHealth(force: Boolean = false) {
         HealthDecision.Action.BLAME_THEN_WAIT, HealthDecision.Action.BLAME_AND_FAILOVER -> {
             recordHist(mainLink, false) // сервер перестал работать именно в этой сети
             val early = HealthGate.earlyFall(System.currentTimeMillis(), mainChosenAt)
+            lastFellEarly = early
             if (early) storage.log("HEALTH: [$mainTitle] упал вскоре после выбора — не беру его снова час")
             Quarantine.add(ConfigIdentity.key(mainLink), networkAlive = networkUsable(), earlyFall = early) // 10 минут не выбираем его снова; третий провал за сутки — на сутки
             if (action == HealthDecision.Action.BLAME_THEN_WAIT) {

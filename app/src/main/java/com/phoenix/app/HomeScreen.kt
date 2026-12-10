@@ -18,10 +18,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
@@ -245,16 +242,27 @@ fun VpnCard(vm: MainViewModel, mode: Mode, onConnect: () -> Unit) {
     val work by vm.busy.collectAsStateWithLifecycle()
 
     val tickerOn = remember { AppSettings(context).factsTicker }
-    if (tickerOn) FactTicker()
+    if (tickerOn) FactTicker(animate)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        BatteryLostLine()
         Spacer(Modifier.height(32.dp))
         Box(contentAlignment = Alignment.Center) {
         if (phase == VpnPhase.CONNECTED && sub == VpnSub.NONE && animate) {
-            val glow = rememberInfiniteTransition(label = "glow")
-            val k by glow.animateFloat(0f, 1f, infiniteRepeatable(tween(AnimPolicy.GLOW_PERIOD_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Restart), label = "glowK")
-            Box(
+            // несколько вспышек после подключения и покой (PERF_AUDIT №2): бесконечная анимация перерисовывала экран каждый кадр
+            val glow = remember { androidx.compose.animation.core.Animatable(0f) }
+            var glowDone by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                repeat(AnimPolicy.GLOW_FLASHES) {
+                    glow.snapTo(0f)
+                    glow.animateTo(1f, tween(AnimPolicy.GLOW_PERIOD_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                }
+                glowDone = true
+            }
+            if (glowDone) {
+                Box(Modifier.size(180.dp).border(2.dp, okFg.copy(alpha = 0.35f), CircleShape))
+            } else Box(
                 Modifier.size(168.dp)
-                    .graphicsLayer { val sc = AnimPolicy.glowScale(k); scaleX = sc; scaleY = sc; alpha = AnimPolicy.glowAlpha(k) }
+                    .graphicsLayer { val sc = AnimPolicy.glowScale(glow.value); scaleX = sc; scaleY = sc; alpha = AnimPolicy.glowAlpha(glow.value) }
                     .border(3.dp, okFg, CircleShape),
             )
         } else if (phase == VpnPhase.CONNECTED && sub == VpnSub.NONE) {
@@ -463,3 +471,29 @@ fun HomePanel(vm: MainViewModel) {
 }
 
 // ---------------------------------------------------------------- Отчёт
+
+/** Шаг 43, п. 1: исключение из оптимизации батареи давали, а сейчас его нет — строка с переходом на экран запроса. */
+@Composable
+private fun BatteryLostLine() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        show = withContext(Dispatchers.IO) {
+            try {
+                val st = AppSettings(context)
+                val now = BgLimitsProbe.read(context)
+                val ever = BatteryNotice.everHad(st.batteryExemptEver, now.ignoringBattery)
+                if (ever != st.batteryExemptEver) st.batteryExemptEver = ever
+                BatteryNotice.showOnMain(ever, now.ignoringBattery)
+            } catch (_: Throwable) { false }
+        }
+    }
+    if (!show) return
+    val (warnBg, warnFg) = PhoenixTheme.warn(appDark())
+    androidx.compose.material3.Surface(
+        color = warnBg, shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth().clickable { Background.requestIgnoreBatteryOptimization(context) },
+    ) {
+        Text(tr("Android снова ограничивает Phoenix в фоне — связь может пропадать. Нажмите, чтобы снять ограничение"), color = warnFg, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
+    }
+}

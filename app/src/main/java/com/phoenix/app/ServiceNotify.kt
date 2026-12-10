@@ -18,7 +18,7 @@ internal fun PhoenixVpnService.showForeground(title: String, text: String, tone:
     lastNotifTitle = title
     lastNotifText = text
     val st = VpnState.status.value
-    val t = tone ?: NotifyTone.of(st.phase == VpnPhase.CONNECTED, st.phase == VpnPhase.CONNECTING, text.let { if (st.note.isNotEmpty()) st.note else it }, st.sub)
+    val t = tone ?: NotifyTone.of(st.phase, st.sub) // только фаза и уточнение службы, текст не разбирается
     lastTone = t
     NotifChannels.ensure(this, PhoenixVpnService.CHANNEL_ID, tr("Phoenix: VPN и статус"), NotificationManager.IMPORTANCE_LOW)
 
@@ -29,12 +29,11 @@ internal fun PhoenixVpnService.showForeground(title: String, text: String, tone:
         this, 1, Intent(this, PhoenixVpnService::class.java).setAction(PhoenixVpnService.ACTION_STOP).putExtra(PhoenixVpnService.EXTRA_FROM, DisconnectFrom.NOTIFICATION),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
-    // «Сменить сервер» открывает приложение со списком серверов (выбор или «автоматически»)
-    val switchIntent = PendingIntent.getActivity(
-        this, 2, Intent(this, MainActivity::class.java).putExtra(SwitchRequest.EXTRA_SHOW, true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    val pinned = VpnState.pinned.value
+    val slowIntent = PendingIntent.getService(
+        this, 9, Intent(this, PhoenixVpnService::class.java).setAction(PhoenixVpnService.ACTION_SLOW),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
-    val pinned = VpnState.pinned.value
     val smartIntent = PendingIntent.getService(
         this, 8, Intent(this, PhoenixVpnService::class.java).setAction(PhoenixVpnService.ACTION_FIX),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -44,13 +43,13 @@ internal fun PhoenixVpnService.showForeground(title: String, text: String, tone:
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     )
     val notification = androidx.core.app.NotificationCompat.Builder(this, PhoenixVpnService.CHANNEL_ID)
-        .setSmallIcon(when (t) { NotifyTone.GREEN -> R.drawable.ic_stat_ok; NotifyTone.YELLOW -> R.drawable.ic_stat_search; NotifyTone.RED -> R.drawable.ic_stat_error })
-        .setContentTitle("Phoenix VPN · $title")
+        .setSmallIcon(when (t) { NotifyTone.GREEN -> R.drawable.ic_stat_ok; NotifyTone.YELLOW -> R.drawable.ic_stat_search; NotifyTone.GREY, NotifyTone.RED -> R.drawable.ic_stat_shield_alert })
+        .setContentTitle("Phoenix VPN · " + tr(NotifyTone.headline(st.phase, st.sub)) + (if (t == NotifyTone.GREEN && title.isNotBlank()) " · $title" else ""))
         .setContentText(text)
         .setColor(t.argb)
         .setColorized(true)
         .setContentIntent(open)
-        .addAction(if (pinned) androidx.core.app.NotificationCompat.Action.Builder(0, tr("Открепить"), unpinIntent).build() else androidx.core.app.NotificationCompat.Action.Builder(0, tr("Сменить сервер"), switchIntent).build())
+        .addAction(if (pinned) androidx.core.app.NotificationCompat.Action.Builder(0, tr("Открепить"), unpinIntent).build() else androidx.core.app.NotificationCompat.Action.Builder(0, tr("Медленно"), slowIntent).build())
         .addAction(androidx.core.app.NotificationCompat.Action.Builder(0, tr("Не работает"), smartIntent).build())
         .addAction(androidx.core.app.NotificationCompat.Action.Builder(0, tr("Отключить"), stop).build())
         .setOngoing(true)

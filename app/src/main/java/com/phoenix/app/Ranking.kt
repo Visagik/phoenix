@@ -40,12 +40,17 @@ data class Candidate(
     val modeHint: Boolean = false,
     /** Тип конфига (Reality, Trojan…) в этой сети: 0 — выручает, 1 — мало данных, 2 — подводит. См. [ProtocolLearning]. */
     val protoBucket: Int = 1,
+    /** Группа поиска в белых списках (шаг 42, [WhiteOrder]): 1 — работал здесь за сутки или «проверенный в белых», 2 — российский, 3 — остальное; 0 — не считалась. */
+    val whiteGroup: Int = 0,
 ) {
     /** Хост сервера: конфиги с одним хостом и разными протоколами — один и тот же сервер. */
     val host: String get() = ConfigIdentity.host(link)
 }
 
 object Ranking {
+    /** Ниже этой скорости (Мбит/с, замер в этой сети) сервер ставится после тех, чья скорость неизвестна. */
+    const val SLOW_KNOWN_MBPS = 1.0
+
     /** Сначала стабильные (3+ дня), потом по скорости, потом по задержке; не измеренное — в конце. */
     fun rank(list: List<Candidate>): List<Candidate> = list.sortedWith(
         compareBy<Candidate> { it.bad }
@@ -63,6 +68,7 @@ object Ranking {
             .thenByDescending { it.days >= 3 }
             .thenByDescending { it.caps }
             .thenByDescending { Math.round(it.rel * 4) }
+            .thenBy { it.mbps >= 0.0 && it.mbps < SLOW_KNOWN_MBPS } // известно, что медленный в этой сети: ниже не мерённых
             .thenByDescending { it.mbps }
             .thenBy { if (it.latencyMs <= 0) Long.MAX_VALUE else it.latencyMs }
     )

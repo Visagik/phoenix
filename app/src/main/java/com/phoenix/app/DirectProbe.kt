@@ -14,7 +14,18 @@ object DirectProbe {
     /** Почему адрес не открылся в последний раз (по адресу), для строки BYPASS: сервер ответил отказом или мы не доверяем его сертификату (Д1). */
     private val failWhy = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /** Шаг 42, п. 2: сколько из первых [n] российских сайтов открываются напрямую (параллельно, до ~5 с). */
+    fun russiaOpen(n: Int): Int {
+        val urls = BlockDetector.RUSSIAN.take(n)
+        if (urls.isEmpty()) return 0
+        val pool = Executors.newFixedThreadPool(urls.size)
+        return try {
+            urls.map { u -> pool.submit(Callable { reachableOnce(u) }) }.count { f -> try { f.get(8, TimeUnit.SECONDS) } catch (_: Throwable) { false } }
+        } finally { pool.shutdownNow() }
+    }
+
     private fun reachableOnce(url: String): Boolean = try {
+        RadioLog.add(RadioCounter.Kind.DETECT)
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 4_000
         c.readTimeout = 4_000

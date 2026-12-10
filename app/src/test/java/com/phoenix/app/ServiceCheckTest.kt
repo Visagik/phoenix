@@ -71,7 +71,7 @@ class ServiceCheckTest {
         assertTrue(results.getValue(CheckStore.keyOf(dead)).dead)
         store.putAll(results)
         val loaded = store.load()
-        assertEquals(results.getValue(CheckStore.keyOf(good)), loaded.getValue(CheckStore.keyOf(good)))
+        assertEquals(results.getValue(CheckStore.keyOf(good)), loaded.getValue(CheckStore.keyOf(good)).copy(atMs = 0L)) // время проверки штампуется при записи (шаг 40)
         assertEquals(CheckServices.FAILED, loaded.getValue(CheckStore.keyOf(dead)).baselineMs)
     }
 

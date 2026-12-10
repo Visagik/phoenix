@@ -26,12 +26,12 @@ internal suspend fun PhoenixVpnService.smartSwitch(
     val app = openAppLabel()
     val net = NetInfo.label(this)
     storage.log("SMART: умная смена, открыто: ${app.ifBlank { "неизвестно" }}, сеть $net, режим ${storage.mode.title}")
-    VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = tr("проверяю сеть и туннель…"), link = mainLink))
+    VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = tr("проверяю сеть и туннель…"), link = mainLink, sub = VpnSub.SEARCHING))
     val (none, offline, works) = known ?: quickNetState()
     val v = SmartVerdict.decide(none, offline, works, app)
     storage.log("SMART: вывод: ${v.text}")
     if (!v.switchServer) {
-        VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = tr("умная смена: {}", v.text), link = mainLink))
+        VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = tr("умная смена: {}", v.text), link = mainLink, sub = SmartVerdict.sub(v.kind)))
         showForeground(mainTitle.ifBlank { "Phoenix" }, tr("Умная смена: {}", v.text))
         return
     }
@@ -57,6 +57,7 @@ internal suspend fun PhoenixVpnService.smartSwitch(
             val checkUrl = ctx.checkUrl ?: GoogleDiag.fallbackCheckUrl(ctx.pkg, ctx.site)
             if (checkUrl != null) {
                 markServiceClosed(mainLink, checkUrl, targets)
+                rememberRegionExit(mainLink, checkUrl)
                 storage.log("SMART: ${ctx.logLabel} закрыт на [$mainTitle] — исключаю сервер на 3 дня для этого сервиса")
             }
         }
@@ -64,6 +65,34 @@ internal suspend fun PhoenixVpnService.smartSwitch(
     diagCtx = pinCtx
     try { failover(forced = true, smart = true, verifyUrl = verifyUrl, serverFailed = v.kind == SmartVerdict.Kind.SERVER_DEAD, who = who) } finally { diagCtx = null }
 }
+
+/**
+ * Шаг 39, п. 5: сервис ответил «не поддерживается в регионе» — запоминаем на сутки страну ВЫХОДА сервера (не страну самого сервера:
+ * сервер на Кипре с выходом NL закрыт так же, как нидерландский). Страна берётся из `ExitStore` (замер уже есть: DIAG и проверка сервисов его пишут).
+ */
+internal suspend fun PhoenixVpnService.rememberRegionExit(link: String, url: String, viaTunnel: Boolean = false) {
+    try {
+        // нет замера — если туннель сейчас идёт через этот сервер, узнаём страну выхода по Cloudflare (как DIAG)
+        var cc = ExitStore(storage.exitFile).load()[CheckStore.keyOf(link)]?.cc
+        if (cc == null && viaTunnel) cc = withContext(Dispatchers.IO) {
+            val port = LocalProxy.port
+            val auth = LocalProxy.auth
+            if (port <= 0 || auth == null) null else try {
+                LocalSocks.get(port, auth, "https://www.cloudflare.com/cdn-cgi/trace", connectTimeoutMs = 6_000, readTimeoutMs = 6_000).use { r -> GeoGate.parseLoc(r.head(2048)) }
+            } catch (_: Throwable) { null }
+        }?.also { ExitStore(storage.exitFile).put(CheckStore.keyOf(link), it, java.time.LocalDate.now().toString()) }
+        if (cc == null) { storage.log("REGION: страна выхода сервера не известна — закрытый регион не запомнен"); return }
+        val now = System.currentTimeMillis()
+        val old = if (storage.regionFile.exists()) RegionMemory.decode(storage.regionFile.readText()) else emptyMap()
+        storage.regionFile.writeTextAtomic(RegionMemory.encode(RegionMemory.add(old, url, cc, now)))
+        storage.log("REGION: ${RegionMemory.site(url)} не поддерживается из страны выхода $cc — серверы с таким выходом пропускаю на сутки")
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { logCaught(this, "запись закрытого региона", e) }
+}
+
+/** Страны выхода, закрытые для сайта (память на сутки) — для упорядочения серверов при смене. */
+internal fun PhoenixVpnService.learnedRegions(): Map<String, Long> = try {
+    if (storage.regionFile.exists()) RegionMemory.prune(RegionMemory.decode(storage.regionFile.readText()), System.currentTimeMillis()) else emptyMap()
+} catch (_: Throwable) { emptyMap() }
 
 /** Открывается ли страница сервиса через туннель: true — закрыта по региону, false — открыта, null — проверить не удалось. */
 internal fun PhoenixVpnService.oracleClosed(url: String): Boolean? {
@@ -94,7 +123,7 @@ internal fun PhoenixVpnService.markServiceClosed(link: String, url: String, targ
     if (svc != null) try {
         val prev = store.load()[key]?.services?.get(svc.id)
         storage.log("VETO: решение по вашей кнопке; автопроверка на этом сервере для ${svc.short} была: ${VetoWhy.prevText(prev)} — теперь «закрыт» на 3 дня")
-    } catch (_: Throwable) { }
+    } catch (e: Throwable) { logCaught(this, "запись «автопроверка говорила»", e) }
     if (svc != null) store.modify(recordOdds = false) { cur ->
         cur[key]?.let { old -> mapOf(key to old.copy(services = old.services + (svc.id to CheckServices.FAILED))) } ?: emptyMap()
     }
@@ -115,11 +144,11 @@ internal fun PhoenixVpnService.markServiceClosed(link: String, url: String, targ
  * Если сервис определить не удалось — «умная смена» подбирает сервер под открытое приложение.
  */
 internal suspend fun PhoenixVpnService.fixCurrent() {
-    VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = tr("разбираюсь, что не работает…"), link = mainLink))
+    VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = tr("разбираюсь, что не работает…"), link = mainLink, sub = VpnSub.SEARCHING))
     val (none, offline, works) = quickNetState()
     val ctx = if (works) { try { AppContext.now(this, activeTargets()) } catch (_: Throwable) { null } } else null
     if (works && ctx?.checkUrl != null) {
-        storage.log("FIX: туннель жив, открыт ${ctx.logLabel} — считаю, что не работает сервис")
+        storage.log("FIX: туннель жив, открыт ${ctx.logLabel} — считаю, что не работает сервис; проверяю только его, другие сервисы не трогаю")
         vetoCurrent()
     } else {
         storage.log("FIX: сеть/туннель ${if (works) "в порядке, сервис не определён" else "не в порядке"} — умная смена")
@@ -150,7 +179,7 @@ internal suspend fun PhoenixVpnService.vetoCurrent() {
         storage.log("VETO: ${ctx.logLabel} идёт своим маршрутом через [$name] — помечаю закрытым для сайта его, основной сервер не трогаю")
         markServiceClosed(routeLink, url, targets)
         stat(UsageStats.VETOES)
-        VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = tr("меняю сервер для «{}»…", tgt.label), link = mainLink))
+        VpnState.set(VpnStatus(VpnPhase.CONNECTED, mainTitle, note = tr("меняю сервер для «{}»…", tgt.label), link = mainLink, sub = VpnSub.SEARCHING))
         val left = TargetStore(storage.targetsFile).load().firstOrNull { it.id == tgt.id }?.realServers.orEmpty()
         if (left.isEmpty()) {
             storage.log("VETO: у «${tgt.label}» больше нет серверов — запускаю подбор")

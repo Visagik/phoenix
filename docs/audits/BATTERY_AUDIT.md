@@ -31,3 +31,16 @@
 ## Порядок
 п. 1 и п. 3 (поведение без сети, одна правка) → п. 5 → п. 4 вместе с `PERF_AUDIT` п. 2. П. 2 — только проверить по журналу.
 Все пункты — в задание на 3.9.70.
+
+## Как снять данные батареи
+Только чтение: команды `adb` ничего не меняют на телефоне (по skill `diagnose-android-overheating`, `references/evidence-and-interpretation.md`; самого skill в проекте нет, список составлен по общим знаниям Android). Номер телефона, IMEI и названия сетей в отчёт не попадают: перед отправкой убрать из вывода.
+
+1. Батарея и температура: `adb shell dumpsys battery` (заряд, зарядка, `temperature` в десятых долях °C).
+2. Что съело заряд: `adb shell dumpsys batterystats --charged com.phoenix.app` — время процессора, пробуждения, радио мобильной сети и Wi-Fi.
+3. Пробуждения и блокировки сна: `adb shell dumpsys power | grep -i "wake lock"`; режим сна: `adb shell dumpsys deviceidle`.
+4. Тепловое состояние: `adb shell dumpsys thermalservice`.
+5. Работы по расписанию: `adb shell dumpsys jobscheduler com.phoenix.app` и `adb shell dumpsys alarm | grep -A3 com.phoenix.app`.
+6. Сеть приложения: `adb shell dumpsys netstats detail | grep -B1 -A4 "uid=$(adb shell pm list packages -U com.phoenix.app | sed 's/.*uid://')"`.
+7. Рядом с этим — в журнале приложения за те же часы строки `RADIO:` (запросы и байты по мобильной сети и Wi-Fi), `BATT:` (заряд, температура) и `SCREEN:` (экран вкл/выкл).
+
+Что читать: сравнить часы с выключенным экраном: растёт ли радио мобильной сети без экрана (`RADIO:` мобильная при `экран выкл`), нет ли долгих блокировок сна и не держит ли температура выше 38–40 °C без зарядки.

@@ -65,6 +65,8 @@ object ServerChoice {
         odds: ((key: String, serviceId: String) -> Int?)? = null,
         exitCc: ((key: String) -> String?)? = null,
         vetoed: ((link: String, url: String) -> Boolean)? = null,
+        targets: List<Target> = emptyList(),
+        known: List<CheckService> = emptyList(),
     ): List<ServerOption> {
         val names = rows.associate { it.raw to it.displayName }
         val currentId = ConfigIdentity.key(currentLink)
@@ -74,6 +76,7 @@ object ServerChoice {
         return ordered.take(limit).map { c ->
             val check = checks[CheckStore.keyOf(c.link)]
             val real = exitCc?.invoke(CheckStore.keyOf(c.link))
+            val shown = ServiceShowcase.shown(selected, targets, check, known) // п. 4 шага 39: значки только сервисов целей
             ServerOption(
                 link = c.link,
                 title = names[c.link] ?: "Phoenix",
@@ -81,9 +84,9 @@ object ServerChoice {
                 exitChecked = real != null,
                 why = ServerWhy.explain(c, selected, if (check != null && !check.dead) check else null, real != null).text,
                 checked = c.alive,
-                services = if (check != null && !check.dead) check.labelNamed(selected, odds?.let { f -> { sid -> f(CheckStore.keyOf(c.link), sid) } }) else "",
+                services = if (check != null && !check.dead) check.labelNamed(shown, odds?.let { f -> { sid -> f(CheckStore.keyOf(c.link), sid) } }) else "",
                 speed = if (check != null && !check.dead) check.speedText() else "",
-                apps = if (check != null && !check.dead) ServerChoice.cells(check, selected, vetoed = { s -> vetoed?.invoke(c.link, s.url) == true }, odds = odds?.let { f -> { sid -> f(CheckStore.keyOf(c.link), sid) } }) else emptyList(),
+                apps = if (check != null && !check.dead) ServerChoice.cells(check, shown, vetoed = { s -> vetoed?.invoke(c.link, s.url) == true }, odds = odds?.let { f -> { sid -> f(CheckStore.keyOf(c.link), sid) } }) else emptyList(),
                 current = c.identity == currentId || c.host.isNotEmpty() && c.host == ConfigIdentity.host(currentLink),
             )
         }

@@ -16,6 +16,7 @@ class PhoenixApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        RadioLog.init(this)
         // словари переводов интерфейса лежат в assets/i18n; нет словаря — показывается русский исходник
         Tr.loader = { lang ->
             try { assets.open("i18n/$lang.tsv").bufferedReader(Charsets.UTF_8).use { it.readText() } } catch (_: Exception) { null }

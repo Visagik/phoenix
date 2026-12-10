@@ -66,24 +66,26 @@
 
 ```
 cd /home/roma/AndroidStudioProjects/phoenix && \
-ZIP="$(ls -t /home/roma/Загрузки/*phoenix-3.9.69-step*.zip | head -1)" && echo "Архив: $ZIP" && \
+ZIP="$(ls -t /home/roma/Загрузки/*phoenix-3.9.70-step*.zip | head -1)" && echo "Архив: $ZIP" && \
 rm -rf /tmp/ph && mkdir /tmp/ph && \
 unzip -q "$ZIP" -d /tmp/ph && \
-rsync -a /tmp/ph/p/ ./ && \
+rsync -a --exclude tools/core.lock --exclude keys/ /tmp/ph/p/ ./ && \
 unset ANDROID_SDK_ROOT && export ANDROID_HOME=/home/roma/Android/Sdk && \
-./gradlew -PphoenixVersionName=3.9.69-dev :app:assembleFullDebug :app:lintFullDebug && \
-cp app/build/outputs/apk/full/debug/*.apk "$(xdg-user-dir DESKTOP)/"
+./gradlew -PphoenixVersionName=3.9.70-dev :app:assembleFullDebug :app:lintFullDebug && \
+APK="$(ls app/build/outputs/apk/full/debug/*.apk | head -1)" && \
+bash tools/sign-release.sh "$APK" "$(xdg-user-dir DESKTOP)/$(basename "$APK")" full
 ```
 
 Как подстраивать:
 - **Версия:** в шаблоне `*phoenix-3.9.69-step*.zip` подставить текущую версию (`3.9.70` и т. д.). Если владелец назвал конкретный шаг, писать `*phoenix-<версия>-stepN.zip`.
 - **Lite (планшет):** `:app:assembleLiteDebug :app:lintLiteDebug` и `app/build/outputs/apk/lite/debug/*.apk`.
+- **Подпись debug-APK (с 3.9.70):** вместо `cp` в готовой команде последний шаг — `tools/sign-release.sh <APK из Gradle> <файл на рабочем столе> full` (для Lite — `lite`): скрипт сам кладёт подписанный APK на рабочий стол, так что debug владельца подписан новым ключом с родословной. Ключи и пароли — в `keystore.properties` владельца (см. `RELEASING.md`), в команду, отчёт и CHANGELOG они не пишутся. Нет `keystore.properties` или нового ключа — скрипт остановится с понятным сообщением, и команда выдаст ошибку, а не неподписанный файл. Gradle-сборка не меняется.
 - **Версия в команде gradle:** готовая команда всегда содержит `-PphoenixVersionName=<версия>-dev` (например, `3.9.69-dev`): тестовая сборка отличается от выпуска. Для **выпуска** (по прямой просьбе владельца) этот ключ убрать или поставить без `-dev` (`-PphoenixVersionName=3.9.69`); в выпуск `-dev` не попадает (`tools/release-check.sh` это проверяет).
 - **Без lint** (если он падает, а APK нужен): оставить только `:app:assembleFullDebug`.
 - **Release-сборка** только по прямой просьбе владельца и с пометкой про ключ подписи.
 - **Другой архив или файлы** (не из `~/Загрузки` или не весь проект): подставить путь в `ZIP=...`; для отдельных файлов вместо `rsync` из архива дать `cp` в нужные папки проекта.
 
-Первая строка вывода «Архив: …» нужна, чтобы владелец убедился, что взят нужный шаг. `rsync` без `--delete`: файлы владельца (ключи, старые APK) не затираются. В отчёте и сообщении добавлять «на устройстве не проверено».
+Первая строка вывода «Архив: …» нужна, чтобы владелец убедился, что взят нужный шаг. `rsync` без `--delete` и с `--exclude tools/core.lock --exclude keys/`: файлы владельца (ключи, `core.lock`, старые APK) не затираются и не подменяются архивом. В отчёте и сообщении добавлять «на устройстве не проверено».
 
 ## Чего не делаешь
 

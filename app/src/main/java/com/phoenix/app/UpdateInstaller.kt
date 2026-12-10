@@ -3,6 +3,7 @@ package com.phoenix.app
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
@@ -68,7 +69,9 @@ object UpdateInstaller {
             val have = context.packageManager.getPackageInfo(context.packageName, 0)
             val newCode = if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
             val haveCode = if (Build.VERSION.SDK_INT >= 28) have.longVersionCode else @Suppress("DEPRECATION") have.versionCode.toLong()
-            if (newCode <= haveCode) { file.delete(); return fail("в скачанном файле версия не новее установленной") }
+            // тот же номер допускается только при переходе на другой вариант (отладочная ↔ обычная сборка): иначе при ошибке в именах файлов выпуска получился бы бесконечный круг
+            val variantSwitch = ((info.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_DEBUGGABLE != 0) != ((have.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_DEBUGGABLE != 0)
+            if (!UpdateInstall.codeAllowed(newCode, haveCode, variantSwitch)) { file.delete(); return fail(UpdateInstall.refusal(newCode, haveCode)) }
             // ключ подписи скачанного файла — надёжнее строки в описании релиза: если он другой, Android откажет, поэтому не пытаемся ставить
             if (ReinstallPlan.neededByFile(AppSigning.ownCerts(context), AppSigning.fileCerts(context, file.absolutePath))) {
                 settings.updateReinstall = true

@@ -58,6 +58,8 @@ dependencies {
     // приём D-Bus от скрипта KWin (DbusActive.kt); для JDK 17, транспорт — встроенные unix-сокеты JDK
     implementation("com.github.hypfvieh:dbus-java-core:5.2.2")
     implementation("com.github.hypfvieh:dbus-java-transport-native-unixsocket:5.2.2")
+    // общий UpdateCheck разбирает ответ GitHub через org.json (на телефоне он есть в Android, на ПК — эта библиотека)
+    implementation("org.json:json:20240303")
     testImplementation("junit:junit:4.13.2")
 }
 

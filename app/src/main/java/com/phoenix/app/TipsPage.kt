@@ -87,8 +87,9 @@ fun TipsPage(onOpenTargets: () -> Unit, onOpenSources: () -> Unit = {}) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 listOf(
                     Triple(R.drawable.ic_stat_ok, NotifyTone.GREEN, tr("Работает")),
-                    Triple(R.drawable.ic_stat_search, NotifyTone.YELLOW, tr("Ищет сервер")),
-                    Triple(R.drawable.ic_stat_error, NotifyTone.RED, tr("Нет связи")),
+                    Triple(R.drawable.ic_stat_search, NotifyTone.YELLOW, tr("Ищу сервер")),
+                    Triple(R.drawable.ic_stat_shield_alert, NotifyTone.GREY, tr("Нет сети")),
+                    Triple(R.drawable.ic_stat_shield_alert, NotifyTone.RED, tr("Сервер не отвечает")),
                 ).forEach { (res, tone, label) ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Icon(painterResource(res), contentDescription = label, tint = Color(tone.argb), modifier = Modifier.size(36.dp))

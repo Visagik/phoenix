@@ -12,6 +12,9 @@ captures/
 *.jks
 *.keystore
 keystore.properties
+keys/*
+!keys/phoenix.lineage
+!keys/FINGERPRINTS.txt
 
 # Ядро Xray кладётся вручную (см. app/libs/README.txt)
 app/libs/*.aar
@@ -32,3 +35,6 @@ app/src/lite/jniLibs/
 
 # Отчёты аудита и скриншоты с телефона: локально, не в репозиторий
 .phone/
+
+# Собранный выпуск (tools/make-release.sh)
+dist/

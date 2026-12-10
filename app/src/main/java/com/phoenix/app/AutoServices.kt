@@ -31,14 +31,17 @@ object AutoServices {
 
     private suspend fun runInner(context: Context, storage: Storage, limit: Int, all: Boolean, opN: Int): Int {
         if (!XrayCore.available || (!all && !AppSettings(context).autoServiceCheck)) return 0
-        val services = storage.checkSelection().selected()
+        // шаг 39, п. 2: обычные серверы (не нужные ни одной цели) — «живой» и 1–2 витринных сервиса; ручная проверка («all») остаётся полной
+        val services = storage.checkSelection().selected().let { if (all) it else ServiceShowcase.pick(it) }
         if (services.isEmpty()) return 0
         val rows = ConfigRepository.load(storage)
         val store = CheckStore(storage.checksFile)
         val ranked = Ranking.rank(
             Ranking.candidates(rows, store.load(), history = storage.historyView(context), mode = storage.mode, priority = storage.priorityView(), svcIds = storage.selectedServiceIds())
         )
-        val todo = ServicePlan.pending(ranked, store.load(), services, limit, all)
+        // серверы целей проверяет запас цели (TargetQuota) на свой сервис; здесь их не трогаем
+        val targetKeys = if (all) emptySet() else try { TargetStore(storage.targetsFile).load().flatMap { it.realServers }.map { CheckStore.keyOf(it) }.toSet() } catch (_: Throwable) { emptySet() }
+        val todo = ServicePlan.pending(ranked.filter { CheckStore.keyOf(it.link) !in targetKeys }, store.load(), services, limit, all)
         if (todo.isEmpty()) return 0
         val names = rows.associate { CheckStore.keyOf(it.raw) to it.displayName }
         val started = System.currentTimeMillis()
@@ -73,7 +76,7 @@ object AutoServices {
         }
         if (exitDone > 0) storage.log("EXIT: настоящая страна выхода определена у $exitDone конфигов")
         storage.log(
-            "${OpTracker.tag("SVC", opN)}: сервисы ${services.joinToString(",") { it.short }} проверены у ${results.size} конфигов (рабочих ${alive.size}) " +
+            "${OpTracker.tag("SVC", opN)}: сервисы ${services.joinToString(",") { it.short }}${if (all) "" else " (витринные)"} проверены у ${results.size} конфигов (рабочих ${alive.size}, серверов целей пропущено ${targetKeys.size}) " +
                 "за ${(System.currentTimeMillis() - started) / 1000} с" + CpuUsage.suffix(android.os.Process.getElapsedCpuTime() - cpuStart, System.currentTimeMillis() - started)
         )
         for ((key, r) in alive.entries.take(10)) {

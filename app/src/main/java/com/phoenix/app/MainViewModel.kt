@@ -453,6 +453,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val _snapshotPending = MutableStateFlow<SnapshotIO.Pending?>(null)
+    /** Снимок, выбранный для восстановления и ждущий подтверждения на экране. */
+    val snapshotPending: StateFlow<SnapshotIO.Pending?> = _snapshotPending.asStateFlow()
+
+    /** Записывает полный снимок (данные обоих режимов и все настройки) в выбранный файл. */
+    fun saveSnapshot(uri: android.net.Uri, withLog: Boolean) {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            _backupStatus.value = try {
+                val r = app.contentResolver.openOutputStream(uri, "wt")?.use { SnapshotIO.create(app, it, withLog) }
+                    ?: throw java.io.IOException(tr("не удалось открыть файл"))
+                val mb = "%.1f".format(java.util.Locale.US, r.bytes / 1048576.0)
+                storage.log("SNAPSHOT: снимок сохранён, файлов ${r.files}, данных $mb МБ")
+                tr("Снимок сохранён: файлов {}, данных {} МБ", r.files, mb)
+            } catch (e: Exception) {
+                tr("Не удалось сохранить: {}", e.message)
+            }
+        }
+    }
+
+    fun cancelSnapshotRestore() { _snapshotPending.value?.zip?.delete(); _snapshotPending.value = null }
+
+    /** Подтверждено: заменить текущие данные снимком. */
+    fun confirmSnapshotRestore() {
+        val app = getApplication<Application>()
+        val p = _snapshotPending.value ?: return
+        _snapshotPending.value = null
+        _backupStatus.value = tr("Восстанавливаю снимок…")
+        viewModelScope.launch(Dispatchers.IO) {
+            _backupStatus.value = try {
+                val r = SnapshotIO.restore(app, p, storage)
+                try { reloadSettingsFlows() } catch (e: Exception) { storage.log("SNAPSHOT: не удалось обновить настройки на экране: ${e.message}") }
+                refresh()
+                PlanBus.notifyChanged()
+                tr("Снимок от {} восстановлен: конфигов {}, проверенных {}", p.manifest.date.take(10), r.configs, r.checked)
+            } catch (e: Exception) {
+                storage.log("SNAPSHOT: восстановление не выполнено: ${e.message}")
+                tr("Не удалось восстановить, ничего не изменено: {}", e.message)
+            }
+        }
+    }
+
     private val _reinstallBackup = MutableStateFlow("")
     /** Имя файла копии, сохранённой в Загрузки перед удалением приложения; «-» — не удалось; пусто — ещё не делали. */
     val reinstallBackup: StateFlow<String> = _reinstallBackup.asStateFlow()
@@ -472,9 +514,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
             _backupStatus.value = try {
-                val text = app.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                val bytes = app.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: throw java.io.IOException(tr("не удалось открыть файл"))
-                importText(app, text)
+                if (SnapshotIO.looksLikeZip(bytes)) { // полный снимок: замена данных после подтверждения
+                    val pending = SnapshotIO.inspect(app, bytes.inputStream())
+                    _snapshotPending.value = pending
+                    if (pending.decision.ok) "" else { _snapshotPending.value = null; tr(pending.decision.text, *pending.decision.args.toTypedArray()) }
+                } else importText(app, bytes.toString(Charsets.UTF_8))
+            } catch (e: SnapshotIO.SnapshotException) {
+                tr("Не удалось: {}", e.message)
             } catch (e: BackupFormatException) {
                 tr("Не удалось: {}", e.message)
             } catch (e: Exception) {
@@ -802,7 +850,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val lines = Mode.entries.flatMap { m ->
             val f = Storage(app, m).logFile
-            if (f.exists()) LogTrim.tailLines(f) else emptyList()
+            // читаем с конца не больше нужного: ~250 байт на строку с запасом (раньше — всегда до 5 МБ на режим)
+            if (f.exists()) LogTrim.tailLines(f, (limit.toLong() * 250L).coerceIn(256L * 1024, LogTrim.MAX_BYTES)) else emptyList()
         }.filter { it.isNotBlank() }
         val filtered = if (prefix.isBlank()) lines else lines.filter { line -> line.substringAfter(' ', "").startsWith(prefix) }
         return filtered.sortedBy { it.substringBefore(' ') }.takeLast(limit)

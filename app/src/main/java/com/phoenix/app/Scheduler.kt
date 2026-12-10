@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit
  * Дубли безопасны: воркер пропускает запуск, если сегодняшний файл уже есть.
  */
 object Scheduler {
-    private const val NIGHTLY = "phoenix_nightly"
+    const val NIGHTLY = "phoenix_nightly"
     private const val RUN = "phoenix_run"
     const val KEY_TRIGGER = "trigger"
 
@@ -126,6 +126,22 @@ object Scheduler {
 
     /** «Собрать сейчас» из интерфейса. */
     fun runNow(context: Context) = enqueue(context, "manual")
+
+    /** Внеочередной сбор белых: в режиме белых не осталось рабочих серверов (шаг 38, п. 7). */
+    const val WHITE_EMPTY = "white-empty"
+
+    /**
+     * Первая карточка обучения показана (шаг 38, п. 1): отмечаем время для метрики ONBOARD и запускаем сбор в фоне, не дожидаясь карточки «Первые серверы».
+     * Проверка серверов идёт сразу после скачивания (перепроверка текущего режима, затем второго); разрешение VPN для неё не нужно.
+     */
+    fun startFirstRun(context: Context) {
+        val s = AppSettings(context)
+        if (s.onboardStartedAt != 0L) return
+        s.onboardStartedAt = System.currentTimeMillis()
+        if (RunState.running.value || RecheckState.running.value) return
+        try { Storage(context).log("ONBOARD: первая карточка — запускаю сбор в фоне") } catch (_: Throwable) { }
+        enqueue(context, "manual")
+    }
 }
 
 /** Будильник на выбранное время. */
@@ -217,6 +233,7 @@ class PhoenixWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val ctx = applicationContext
         val settings = AppSettings(ctx)
         val manual = trigger == "manual"
+        val forced = manual || trigger == Scheduler.WHITE_EMPTY // внеочередной сбор белых идёт мимо «сегодня уже собрано»
         if (!manual && NetInfo.kind(ctx) == NetInfo.Kind.NONE) {
             // без сети сбор всё равно закончится «ни один источник не ответил» и потратит попытку (в логе — пачки таких сборов)
             Storage(ctx).log("SKIP: нет сети — сбор отложен [$trigger]")
@@ -231,7 +248,7 @@ class PhoenixWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
         val interval = settings.scheduleKind == ScheduleKind.INTERVAL
         // Будильник, периодическая задача и догон могут сработать подряд — один сбор на срок.
-        if (!manual) {
+        if (!forced) {
             if (interval && !Schedule.intervalDue(settings.lastSuccessAt, System.currentTimeMillis(), settings.intervalHours)) {
                 Storage(ctx).log("SKIP: срок ещё не вышел (раз в ${settings.intervalHours} ч) [$trigger]")
                 return Result.success()
@@ -242,11 +259,19 @@ class PhoenixWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             }
         }
 
-        // По расписанию собираем каждый включённый режим (при ежедневном — те, где сегодня ещё нет файла); по кнопке — только текущий.
+        // Шаг 38: источники скачиваются для обоих режимов, текущий первым (ручной и ночной сбор). Режим на первом запуске неизвестен:
+        // сначала быстрое определение (прямой замер, ≤ 25 с), и пока оно не дало ответа, качаются оба режима — порядок решает только то, какой первым.
+        RunState.fetched.value = 0
+        RunState.failure.value = ""
+        try { kotlinx.coroutines.withTimeoutOrNull(25_000L) { ModeFirst.ensure(ctx) } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) { }
         val enabled = Storage.enabledModes(ctx)
-        val modes = if (manual) listOf(Storage(ctx).mode)
-        else if (interval) enabled
-        else enabled.filter { !Storage(ctx, it).hasEnrichedToday() }
+        val wanted = CollectPlan.modes(Storage(ctx).mode, LiteProfile.ON)
+        val modes = when {
+            trigger == Scheduler.WHITE_EMPTY -> listOf(Mode.WHITELIST) // «в белых нет рабочих серверов»: внеочередной сбор белых
+            manual -> wanted
+            interval -> wanted
+            else -> wanted.filter { !Storage(ctx, it).hasEnrichedToday() }
+        }
 
         settings.recordAttempt(trigger)
         val summaries = ArrayList<String>()
@@ -257,7 +282,7 @@ class PhoenixWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             // не сдвигал срок, и будильник через минуты повторял оба режима (журнал 19.11 11:28 → 11:37, находка №8)
             val recentMs = if (interval && runAttemptCount == 0) settings.intervalHours * 3_600_000L * 3 / 4 else 30 * 60_000L
             val age = Storage(ctx, m).latestClean()?.let { System.currentTimeMillis() - it.lastModified() }
-            if (!manual && age != null && age in 0 until recentMs) {
+            if (!forced && age != null && age in 0 until recentMs) {
                 Storage(ctx).log("SCHED: режим «${m.title}» собран ${age / 60_000} мин назад — пропускаю")
                 continue
             }
@@ -267,6 +292,7 @@ class PhoenixWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             summaries += if (modes.size > 1) "${m.title}: ${outcome.summary}" else outcome.summary
         }
         settings.recordResult(summaries.joinToString("; "))
+        if (!allOk) RunState.failure.value = OnboardCollect.reason(summaries.firstOrNull { it.isNotBlank() }.orEmpty().ifBlank { "не удалось" })
         AutoBackup.runIfDue(ctx)
         // Сбор не запускался, потому что уже шёл другой (другая уникальная задача заняла тот же замок): это не успех и
         // не неудача этой задачи — тот, другой прогон сам обновит срок, будильник и перепроверку, когда закончит.
@@ -289,7 +315,7 @@ class PhoenixWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             val started = when (RecheckGate.afterCollect(manual, RecheckState.running.value, settings.autoRecheck)) {
                 RecheckGate.After.MANUAL_RECHECK -> {
                     val m = Storage(ctx).mode
-                    Recheck.enqueue(ctx, m, withForeign = m == Mode.BLACKLIST && !LiteProfile.ON, reason = Recheck.MANUAL)
+                    Recheck.enqueue(ctx, m, withForeign = false, reason = Recheck.MANUAL) // режимы не смешиваются (RecheckScope); второй режим проверит сама перепроверка следом
                     true
                 }
                 RecheckGate.After.AUTO_IF_DUE -> Recheck.enqueueIfDue(ctx, Storage(ctx).mode)

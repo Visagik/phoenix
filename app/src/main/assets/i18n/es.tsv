@@ -898,3 +898,70 @@ DNS	DNS
 Журнал стал подробнее, а батарея расходуется не больше: видно, почему отключился VPN и что делало приложение в фоне.	El registro es más detallado sin gastar más batería: muestra por qué se desconectó la VPN y qué hacía la app en segundo plano.
 «Обновления» понимают смену ключа подписи и подсказывают, что делать.	Las actualizaciones entienden un cambio de clave de firma y te dicen qué hacer.
 Обновления проверяются раз в сутки, а скачанный файл сверяется с контрольной суммой из релиза.	Las actualizaciones se comprueban una vez al día y el archivo descargado se verifica con la suma de comprobación de la versión.
+Нужна переустановка: ключ подписи сменился, а Android не разрешает сменить его поверх. Порядок: 1) сохраните копию настроек в Загрузки; 2) скачайте обновление; 3) удалите Phoenix и установите скачанный файл; 4) откройте приложение и восстановите копию: Настройки → Резервная копия → Импорт из файла. Без копии настройки и данные пропадут.	Hace falta reinstalar: la clave de firma ha cambiado y Android no permite cambiarla sobre la app instalada. Pasos: 1) guarda una copia de los ajustes en Descargas; 2) descarga la actualización; 3) desinstala Phoenix e instala el archivo descargado; 4) abre la app y restaura la copia: Ajustes → Copia de seguridad → Importar desde archivo. Sin la copia se perderán los ajustes y los datos.
+Медленно	Lento
+Медленно ›	Lento ›
+Сервер не отвечает	El servidor no responde
+Интернет перекрыт	Internet bloqueado
+проверяю, что медленно…	compruebo qué va lento…
+медленная сеть, сервер ни при чём	la red es lenta, el servidor no tiene la culpa
+быстрее среди измеренных серверов нет	no hay un servidor más rápido entre los medidos
+Первый запуск: даю выбрать цели…	Primer inicio: te doy tiempo para elegir objetivos…
+Проверяю цели на найденных живых…	Compruebo los objetivos en los servidores activos encontrados…
+Phoenix: белые списки	Phoenix: listas blancas
+В белых нет рабочих серверов, обновляю список	No hay servidores que funcionen en listas blancas, actualizo la lista
+мало живых	pocos activos
+список источников не открылся	la lista de fuentes no se abrió
+Что открывать через Phoenix?	¿Qué vas a abrir con Phoenix?
+Собираем список серверов в фоне — можно идти дальше, это займёт несколько минут.	Recopilamos la lista de servidores en segundo plano: puedes continuar, tardará unos minutos.
+В облегчённой версии отдельные серверы для приложений не подбираются: все приложения идут через один сервер.	La versión ligera no elige servidores por aplicación: todas usan un solo servidor.
+Отметьте, что открываете чаще всего: Phoenix сразу начнёт подбирать для этого лучшие серверы.	Marca lo que abres con más frecuencia: Phoenix empezará a elegir los mejores servidores para ello.
+Если пропустить: сбор всё равно идёт в фоне.	Si omites: la recopilación sigue en segundo plano.
+Если пропустить: приложения и сайты можно добавить позже в «Ещё → Приложения и сайты».	Si omites: puedes añadir aplicaciones y sitios después en Más → Aplicaciones y sitios.
+Повторить	Reintentar
+Найдено живых серверов: {}	Servidores activos encontrados: {}
+Ищу дальше…	Sigo buscando…
+скачано {} источников · проверено {} · живых {}	descargadas {} fuentes · comprobados {} · activos {}
+Подключусь, как только найду первый рабочий сервер.	Me conectaré en cuanto encuentre el primer servidor que funcione.
+Не удалось собрать серверы	No se pudieron recopilar los servidores
+Подключиться	Conectar
+Для «{}» подходящего сервера пока нет	Aún no hay un servidor adecuado para «{}»
+Старее	Más antiguas
+замеряю {} лучших серверов…	midiendo los {} mejores servidores…
+Android снова ограничивает Phoenix в фоне — связь может пропадать. Нажмите, чтобы снять ограничение	Android vuelve a restringir Phoenix en segundo plano: la conexión puede caerse. Toca para quitar la restricción
+Phoenix: батарея	Phoenix: batería
+в файле нет манифеста снимка	el archivo no tiene manifiesto de instantánea
+манифест слишком большой	el manifiesto es demasiado grande
+это не файл снимка Phoenix	este no es un archivo de instantánea de Phoenix
+в снимке небезопасный путь: {}	ruta no segura en la instantánea: {}
+в снимке повтор записи: {}	entrada duplicada en la instantánea: {}
+настройки в снимке слишком велики	los ajustes de la instantánea son demasiado grandes
+снимок слишком велик	la instantánea es demasiado grande
+снимок повреждён: {}	la instantánea está dañada: {}
+не удалось сохранить текущее состояние для отката: {}	no se pudo guardar el estado actual para revertir: {}
+не удалось переместить {}	no se pudo mover {}
+не удалось поставить на место {}	no se pudo colocar {} en su sitio
+Снимок сохранён: файлов {}, данных {} МБ	Instantánea guardada: {} archivos, {} MB de datos
+Восстанавливаю снимок…	Restaurando la instantánea…
+Снимок от {} восстановлен: конфигов {}, проверенных {}	Instantánea del {} restaurada: {} configuraciones, {} comprobadas
+Не удалось восстановить, ничего не изменено: {}	No se pudo restaurar, no se cambió nada: {}
+Восстановить полный снимок?	¿Restaurar la instantánea completa?
+Текущие серверы, проверки и настройки будут заменены снимком от {}	Los servidores, comprobaciones y ajustes actuales se sustituirán por la instantánea del {}
+Заменить	Reemplazar
+Полный снимок	Instantánea completa
+Все серверы с проверками и настройки целиком — для переноса на другой телефон или переустановки. Восстановление заменяет данные, а не объединяет; для него выберите файл снимка кнопкой «Импорт из файла».	Todos los servidores con sus comprobaciones y todos los ajustes, para pasar a otro teléfono o reinstalar. Restaurar reemplaza los datos, no los combina; para restaurar, elija el archivo con «Importar desde archivo».
+В снимке ваши серверы и подписки — не пересылайте его другим	La instantánea contiene sus servidores y suscripciones: no la envíe a otros
+Добавить журнал работы (файл станет больше).	Incluir el registro de trabajo (el archivo será más grande).
+Сохранить полный снимок	Guardar instantánea completa
+Снимок создан более новой версией Phoenix (формат {}). Обновите приложение.	La instantánea la creó una versión más nueva de Phoenix (formato {}). Actualice la aplicación.
+Снимок сделан в более новой сборке ({}), чем установленная. Сначала обновите Phoenix.	La instantánea se hizo en una compilación más nueva ({}) que la instalada. Actualice Phoenix primero.
+Снимок сделан в полной версии, а у вас Lite: часть данных Lite не использует.	La instantánea se hizo en la versión completa y usted tiene Lite: Lite no usa parte de los datos.
+Снимок сделан в Lite, а у вас полная версия: часть данных (проверки сервисов, выходы) может быть неполной.	La instantánea se hizo en Lite y usted tiene la versión completa: algunos datos (comprobaciones de servicios, salidas) pueden estar incompletos.
+замеряю {} серверов…	midiendo {} servidores…
+Новый ключ подписи. Полная версия обновляется поверх прежней, а Lite нужно один раз переустановить: перед этим сохраните «Полный снимок».	Nueva clave de firma. La versión completa se actualiza sobre la anterior; Lite hay que reinstalarla una vez: antes guarde una «Instantánea completa».
+Полный снимок: серверы, проверки и настройки одним файлом — для переноса на другой телефон или переустановки.	Instantánea completa: servidores, comprobaciones y ajustes en un archivo, para pasar a otro teléfono o reinstalar.
+Скорость серверов запоминается по сетям: «Медленно» и автосмена чаще находят сервер быстрее, а подключение учитывает скорость.	La velocidad de los servidores se recuerda por red: «Lento» y el cambio automático encuentran más a menudo uno más rápido, y la conexión tiene en cuenta la velocidad.
+Смена сервера в белых списках быстрее: сначала недавно работавшие и российские, при неудаче — узкий повтор.	El cambio de servidor en listas blancas es más rápido: primero los que funcionaron hace poco y los rusos, y un reintento acotado si falla.
+Первый запуск собирает оба режима без смешения, а запас серверов для целей больше не обнуляется в полночь.	El primer inicio recopila ambos modos sin mezclarlos, y los servidores de reserva de los objetivos ya no se reinician a medianoche.
+Если система сняла исключение приложения из ограничений батареи, придёт уведомление, а на главном экране появится строка.	Si el sistema quita la exención de la optimización de batería, llegará una notificación y aparecerá una línea en la pantalla principal.
+Новые российские источники для белых списков, а в журнале видно, сколько трафика и батареи уходит на фоновую работу.	Nuevas fuentes rusas para listas blancas, y el registro muestra cuánto tráfico y batería usa el trabajo en segundo plano.

@@ -47,6 +47,8 @@ class ServerSearch(
     private val offlineSuspect: Int = OFFLINE_SUSPECT,
     /** Сколько проб подряд без единого ответа на одном host:port, после которых остальные конфиги этого адреса пропускаются (0 — не пропускать). */
     private val hostStrikes: Int = 0,
+    /** Шаг 42, п. 2: при [EarlySign.FAIL_N] проверок подряд без единого открытого TCP — прямая проба российских сайтов (возвращает, сколько открылось из [EarlySign.RU_SITES]); null — не делать. */
+    private val earlyProbe: (() -> Int)? = null,
 ) {
     companion object {
         /** Сервер не открыл TCP-соединение (в этой сети он недоступен; в другой может быть жив). */
@@ -77,6 +79,14 @@ class ServerSearch(
     @Volatile var offlineHosts = 0
         private set
     val offlineLimitUsed: Int get() = offlineSuspect
+
+    /** Ранний признак сработал: зарубежное закрыто, российские сайты открываются — поиск остановлен, дальше узкий порядок белых. */
+    @Volatile var earlyForeignBlocked = false
+        private set
+    @Volatile var earlyFailN = 0
+        private set
+    @Volatile var earlyRuOpen = 0
+        private set
 
     /** Когда не открылся первый TCP в этом поиске (0 — не было): отсюда считается начало потери интернета. */
     @Volatile var firstFailAt = 0L
@@ -142,6 +152,8 @@ class ServerSearch(
         val probedN = AtomicInteger()
         val stop = AtomicBoolean(false)
         suspectedOffline = false
+        earlyForeignBlocked = false
+        val earlyDone = AtomicBoolean(false)
         firstFailAt = 0L
         aborted = false
         finished = false
@@ -194,6 +206,16 @@ class ServerSearch(
                             failedHosts.add("${parsed.host}:${parsed.port}")
                             if (firstFailAt == 0L) firstFailAt = System.currentTimeMillis()
                             val failN = tcpFail.incrementAndGet() // считаем всегда: раньше после первого открытого порта провалы не учитывались («не открылись 0» при ~1500 отброшенных, журнал 20.11)
+                            if (earlyProbe != null && EarlySign.shouldProbe(failN, tcpOk.get(), earlyDone.get(), minOf(EarlySign.FAIL_N, offlineSuspect)) && earlyDone.compareAndSet(false, true)) {
+                                val open = try { earlyProbe.invoke() } catch (_: Throwable) { 0 }
+                                if (EarlySign.foreignBlocked(open) && tcpOk.get() == 0) {
+                                    earlyFailN = failN; earlyRuOpen = open
+                                    earlyForeignBlocked = true
+                                    stop.set(true)
+                                    done.complete(Unit)
+                                    return@launch
+                                }
+                            }
                             if (tcpOk.get() == 0 && failN >= offlineSuspect && failedHosts.size >= minOf(OFFLINE_MIN_HOSTS, offlineSuspect)) {
                                 offlineFailN = failN; offlineHosts = failedHosts.size
                                 suspectedOffline = true

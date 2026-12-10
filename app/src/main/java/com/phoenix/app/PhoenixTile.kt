@@ -74,13 +74,11 @@ class PhoenixTileService : TileService() {
         val tile = qsTile ?: return
         tile.label = "Phoenix VPN"
         when (status.phase) {
-            VpnPhase.CONNECTED -> {
+            VpnPhase.CONNECTED, VpnPhase.CONNECTING -> {
+                // то же состояние, что в уведомлении и виджете (NotifyTone): зелёный — сервер, остальное — заголовок состояния
                 tile.state = Tile.STATE_ACTIVE
-                if (Build.VERSION.SDK_INT >= 29) tile.subtitle = status.title.ifBlank { "Подключено" }
-            }
-            VpnPhase.CONNECTING -> {
-                tile.state = Tile.STATE_ACTIVE
-                if (Build.VERSION.SDK_INT >= 29) tile.subtitle = "Подключение…"
+                val tone = NotifyTone.of(status)
+                if (Build.VERSION.SDK_INT >= 29) tile.subtitle = if (tone == NotifyTone.GREEN) status.title.ifBlank { tr("Работает") } else tr(NotifyTone.headline(status.phase, status.sub))
             }
             else -> {
                 tile.state = Tile.STATE_INACTIVE

@@ -900,3 +900,70 @@ DNS	DNS
 Журнал стал подробнее, а батарея расходуется не больше: видно, почему отключился VPN и что делало приложение в фоне.	Günlük, ek pil harcamadan daha ayrıntılı: VPN'in neden kesildiği ve uygulamanın arka planda ne yaptığı görünür.
 «Обновления» понимают смену ключа подписи и подсказывают, что делать.	Güncellemeler imza anahtarı değişikliğini anlar ve ne yapmanız gerektiğini söyler.
 Обновления проверяются раз в сутки, а скачанный файл сверяется с контрольной суммой из релиза.	Güncellemeler günde bir kez kontrol edilir ve indirilen dosya sürümdeki sağlama toplamıyla doğrulanır.
+Нужна переустановка: ключ подписи сменился, а Android не разрешает сменить его поверх. Порядок: 1) сохраните копию настроек в Загрузки; 2) скачайте обновление; 3) удалите Phoenix и установите скачанный файл; 4) откройте приложение и восстановите копию: Настройки → Резервная копия → Импорт из файла. Без копии настройки и данные пропадут.	Yeniden kurulum gerekli: imza anahtarı değişti ve Android bunu mevcut uygulamanın üzerine yüklemeye izin vermez. Adımlar: 1) ayarların yedeğini İndirilenler'e kaydedin; 2) güncellemeyi indirin; 3) Phoenix'i kaldırıp indirilen dosyayı kurun; 4) uygulamayı açıp yedeği geri yükleyin: Ayarlar → Yedek → Dosyadan içe aktar. Yedek olmadan ayarlar ve veriler kaybolur.
+Медленно	Yavaş
+Медленно ›	Yavaş ›
+Сервер не отвечает	Sunucu yanıt vermiyor
+Интернет перекрыт	İnternet engellendi
+проверяю, что медленно…	neyin yavaş olduğunu kontrol ediyorum…
+медленная сеть, сервер ни при чём	ağın kendisi yavaş, sunucu suçlu değil
+быстрее среди измеренных серверов нет	ölçülenler arasında daha hızlı sunucu yok
+Первый запуск: даю выбрать цели…	İlk açılış: hedefleri seçmen için zaman veriyorum…
+Проверяю цели на найденных живых…	Bulunan canlı sunucularda hedefleri kontrol ediyorum…
+Phoenix: белые списки	Phoenix: beyaz listeler
+В белых нет рабочих серверов, обновляю список	Beyaz listede çalışan sunucu yok, listeyi yeniliyorum
+мало живых	az canlı
+список источников не открылся	kaynak listesi açılmadı
+Что открывать через Phoenix?	Phoenix üzerinden neleri açacaksın?
+Собираем список серверов в фоне — можно идти дальше, это займёт несколько минут.	Sunucu listesini arka planda topluyoruz — devam edebilirsin, birkaç dakika sürer.
+В облегчённой версии отдельные серверы для приложений не подбираются: все приложения идут через один сервер.	Hafif sürüm uygulama başına ayrı sunucu seçmez: tüm uygulamalar tek sunucuyu kullanır.
+Отметьте, что открываете чаще всего: Phoenix сразу начнёт подбирать для этого лучшие серверы.	En sık açtıklarını işaretle: Phoenix bunlar için hemen en iyi sunucuları seçmeye başlar.
+Если пропустить: сбор всё равно идёт в фоне.	Atlarsan: toplama yine de arka planda sürer.
+Если пропустить: приложения и сайты можно добавить позже в «Ещё → Приложения и сайты».	Atlarsan: uygulama ve siteleri sonra Daha Fazla → Uygulamalar ve siteler'den ekleyebilirsin.
+Повторить	Yeniden dene
+Найдено живых серверов: {}	Bulunan canlı sunucu: {}
+Ищу дальше…	Aramaya devam ediyorum…
+скачано {} источников · проверено {} · живых {}	{} kaynak indirildi · {} kontrol edildi · {} canlı
+Подключусь, как только найду первый рабочий сервер.	İlk çalışan sunucuyu bulur bulmaz bağlanacağım.
+Не удалось собрать серверы	Sunucular toplanamadı
+Подключиться	Bağlan
+Для «{}» подходящего сервера пока нет	“{}” için henüz uygun sunucu yok
+Старее	Daha eski
+замеряю {} лучших серверов…	en iyi {} sunucu ölçülüyor…
+Android снова ограничивает Phoenix в фоне — связь может пропадать. Нажмите, чтобы снять ограничение	Android Phoenix'i yine arka planda kısıtlıyor — bağlantı kopabilir. Kısıtlamayı kaldırmak için dokunun
+Phoenix: батарея	Phoenix: pil
+в файле нет манифеста снимка	dosyada anlık görüntü manifestosu yok
+манифест слишком большой	manifesto çok büyük
+это не файл снимка Phoenix	bu bir Phoenix anlık görüntü dosyası değil
+в снимке небезопасный путь: {}	anlık görüntüde güvensiz yol: {}
+в снимке повтор записи: {}	anlık görüntüde yinelenen kayıt: {}
+настройки в снимке слишком велики	anlık görüntüdeki ayarlar çok büyük
+снимок слишком велик	anlık görüntü çok büyük
+снимок повреждён: {}	anlık görüntü bozuk: {}
+не удалось сохранить текущее состояние для отката: {}	geri alma için mevcut durum kaydedilemedi: {}
+не удалось переместить {}	{} taşınamadı
+не удалось поставить на место {}	{} yerine konamadı
+Снимок сохранён: файлов {}, данных {} МБ	Anlık görüntü kaydedildi: {} dosya, {} MB veri
+Восстанавливаю снимок…	Anlık görüntü geri yükleniyor…
+Снимок от {} восстановлен: конфигов {}, проверенных {}	{} tarihli anlık görüntü geri yüklendi: {} yapılandırma, {} doğrulanmış
+Не удалось восстановить, ничего не изменено: {}	Geri yüklenemedi, hiçbir şey değişmedi: {}
+Восстановить полный снимок?	Tam anlık görüntü geri yüklensin mi?
+Текущие серверы, проверки и настройки будут заменены снимком от {}	Mevcut sunucular, kontroller ve ayarlar {} tarihli anlık görüntüyle değiştirilecek
+Заменить	Değiştir
+Полный снимок	Tam anlık görüntü
+Все серверы с проверками и настройки целиком — для переноса на другой телефон или переустановки. Восстановление заменяет данные, а не объединяет; для него выберите файл снимка кнопкой «Импорт из файла».	Tüm sunucular, kontrolleri ve ayarlarıyla birlikte; başka bir telefona geçiş veya yeniden kurulum için. Geri yükleme verileri birleştirmez, değiştirir; geri yüklemek için «Dosyadan içe aktar» ile anlık görüntü dosyasını seçin.
+В снимке ваши серверы и подписки — не пересылайте его другим	Anlık görüntüde sunucularınız ve aboneliklerinizi içerir — başkalarına göndermeyin
+Добавить журнал работы (файл станет больше).	Çalışma günlüğünü ekle (dosya büyür).
+Сохранить полный снимок	Tam anlık görüntüyü kaydet
+Снимок создан более новой версией Phoenix (формат {}). Обновите приложение.	Anlık görüntü Phoenix'in daha yeni bir sürümüyle oluşturulmuş (biçim {}). Uygulamayı güncelleyin.
+Снимок сделан в более новой сборке ({}), чем установленная. Сначала обновите Phoenix.	Anlık görüntü, kurulu olandan daha yeni bir sürümde ({}) alınmış. Önce Phoenix'i güncelleyin.
+Снимок сделан в полной версии, а у вас Lite: часть данных Lite не использует.	Anlık görüntü tam sürümde alınmış, sizde Lite var: Lite verilerin bir kısmını kullanmaz.
+Снимок сделан в Lite, а у вас полная версия: часть данных (проверки сервисов, выходы) может быть неполной.	Anlık görüntü Lite'ta alınmış, sizde tam sürüm var: bazı veriler (servis kontrolleri, çıkışlar) eksik olabilir.
+замеряю {} серверов…	{} sunucu ölçülüyor…
+Новый ключ подписи. Полная версия обновляется поверх прежней, а Lite нужно один раз переустановить: перед этим сохраните «Полный снимок».	Yeni imzalama anahtarı. Tam sürüm eskisinin üzerine güncellenir, Lite ise bir kez yeniden kurulmalı: önce «Tam anlık görüntü» kaydedin.
+Полный снимок: серверы, проверки и настройки одним файлом — для переноса на другой телефон или переустановки.	Tam anlık görüntü: sunucular, kontroller ve ayarlar tek dosyada — başka telefona geçiş veya yeniden kurulum için.
+Скорость серверов запоминается по сетям: «Медленно» и автосмена чаще находят сервер быстрее, а подключение учитывает скорость.	Sunucu hızı ağ başına hatırlanır: «Yavaş» ve otomatik geçiş daha sık daha hızlı sunucu bulur, bağlanırken hız dikkate alınır.
+Смена сервера в белых списках быстрее: сначала недавно работавшие и российские, при неудаче — узкий повтор.	Beyaz listelerde sunucu değiştirme daha hızlı: önce yakın zamanda çalışanlar ve Rusya'dakiler, başarısızsa dar bir yeniden deneme.
+Первый запуск собирает оба режима без смешения, а запас серверов для целей больше не обнуляется в полночь.	İlk açılış iki modu karıştırmadan toplar, hedefler için yedek sunucular artık gece yarısı sıfırlanmaz.
+Если система сняла исключение приложения из ограничений батареи, придёт уведомление, а на главном экране появится строка.	Sistem uygulamanın pil kısıtlaması istisnasını kaldırırsa bildirim gelir ve ana ekranda bir satır görünür.
+Новые российские источники для белых списков, а в журнале видно, сколько трафика и батареи уходит на фоновую работу.	Beyaz listeler için yeni Rus kaynakları; günlükte arka plan işinin ne kadar trafik ve pil harcadığı görünür.

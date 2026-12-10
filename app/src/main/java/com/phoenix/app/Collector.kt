@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -22,6 +23,12 @@ import java.time.OffsetDateTime
 object RunState {
     val running = MutableStateFlow(false)
     val message = MutableStateFlow("")
+
+    /** Сколько источников скачано в этом запуске (оба режима вместе): ход сбора на карточке «Первые серверы». */
+    val fetched = MutableStateFlow(0)
+
+    /** Короткая причина, почему последний сбор не удался (пусто — удался или ещё идёт). */
+    val failure = MutableStateFlow("")
 }
 
 /**
@@ -53,6 +60,24 @@ class Collector(
         /** сколько байт пришло до ошибки (нужно FetchRoute: байты через VPN доказывают, что туннель работает) */
         val bytes: Long = 0)
     private class Pending(val url: String, val start: SourceState, val reactivated: Boolean)
+
+    // шаг 40, п. 4: очередь по хосту (HostPacing). Хосты, где был 429, пополняют набор до конца сбора.
+    private val retryAfterHeader = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val pacedHosts: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet<String>().also { it.addAll(HostPacing.PACED_HOSTS) }
+    private val hostLocks = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
+    private val hostLastEnd = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** Один запрос на хост за раз и пауза между ними — для хостов из очереди; остальные идут как раньше. */
+    private suspend fun <T> pacedByHost(url: String, block: suspend () -> T): T {
+        val host = HostPacing.hostOf(url)
+        if (!HostPacing.matches(host, pacedHosts)) return block()
+        val lock = hostLocks.getOrPut(host) { kotlinx.coroutines.sync.Mutex() }
+        return lock.withLock {
+            val wait = HostPacing.delayMs(hostLastEnd[host] ?: 0L, System.currentTimeMillis())
+            if (wait > 0) delay(wait)
+            try { block() } finally { hostLastEnd[host] = System.currentTimeMillis() }
+        }
+    }
 
     /** @param trigger кто запустил (alarm / worker / manual / catch-up) — попадает в журнал для диагностики */
     suspend fun run(trigger: String = "manual"): Outcome {
@@ -102,6 +127,7 @@ class Collector(
             draft.failure = reason
             writeReport(draft, started, today)
             storage.log("FAILED: $reason")
+            RunState.failure.value = OnboardCollect.reason(reason)
             progress(reason)
             return Outcome(false, reason)
         }
@@ -158,6 +184,12 @@ class Collector(
             }
         }
 
+        // белые: сначала российские хостинги (GitHub при белых списках часто закрыт), потом остальные — единственное место сортировки (CollectPlan)
+        if (storage.mode == Mode.WHITELIST) {
+            val q = CollectPlan.whiteQueue(toFetch.map { it.url }).withIndex().associate { it.value to it.index }
+            toFetch.sortBy { q[it.url] ?: Int.MAX_VALUE }
+        }
+
         // --- 3. Параллельная загрузка ---
         progress("Скачиваю источники (${toFetch.size})…")
         val deadline = started + MAX_FETCH_MS
@@ -187,7 +219,19 @@ class Collector(
                             schedule.noteSkip(p.url)
                             fromCacheN.incrementAndGet()
                             Fetched(200, cached, note = "из кэша: по накопленной истории источник ещё не обновлялся")
-                        } else fetchWithRetry(p.url, RETRIES, SourceValidators.requestHeaders(validators.get(p.url), cachedAny != null), route, deadline).let { f ->
+                        } else pacedByHost(p.url) {
+                            var r = fetchWithRetry(p.url, RETRIES, SourceValidators.requestHeaders(validators.get(p.url), cachedAny != null), route, deadline)
+                            // 429: хост просит не торопиться — в очередь по хосту, один повтор через Retry-After (или 5 с), неудачей источника не считается
+                            if (r.code == 429 && System.currentTimeMillis() < deadline) {
+                                val h = HostPacing.hostOf(p.url)
+                                if (pacedHosts.add(h)) storage.log("FETCH: $h ответил 429 — дальше по одному запросу с паузой ${HostPacing.GAP_MS} мс")
+                                val waitMs = HostPacing.retryAfterMs(retryAfterHeader.remove(p.url))
+                                delay(waitMs)
+                                r = fetchWithRetry(p.url, RETRIES, SourceValidators.requestHeaders(validators.get(p.url), cachedAny != null), route, deadline)
+                                storage.log("FETCH: ${SourceStats.shortName(p.url)} — 429, повтор через ${waitMs / 1000} с: ${if (r.body != null) "ответил" else "код ${r.code}"}")
+                            }
+                            r
+                        }.let { f ->
                             // 304: сервер подтвердил, что источник не менялся — берём сохранённый ответ без скачивания
                             if (f.code == 304 && cachedAny != null) { notModifiedN.incrementAndGet(); Fetched(200, cachedAny, note = "из кэша: источник не изменился (304)") }
                             // источник не отдали (обрыв, блокировка, плохая сеть) — но прежняя копия есть: берём её, иначе один неудачный
@@ -203,6 +247,7 @@ class Collector(
                         }.also { f ->
                             if (f.code == 200 && f.body != null && !f.note.startsWith("из кэша")) validators.put(p.url, f.etag, f.lastMod)
                             if (f.body != null && f.note == "через VPN") viaVpnN.incrementAndGet()
+                            if (f.body != null) RunState.fetched.value = RunState.fetched.value + 1
                             if (f.body != null && f.staleCode == 0 && !f.stub && FetchPolicy.looksLikeSubscription(f.body)) try { cacheFile.writeTextAtomic(f.body) } catch (_: Exception) { }
                         }
                     }
@@ -398,8 +443,16 @@ class Collector(
         val carried = try {
             val prev = storage.latestClean()?.readLines().orEmpty()
             val checks = CheckStore(storage.checksFile).load()
+            // белые: ключи, которые хоть раз работали, запоминаем и больше по возрасту не отпускаем
+            val proven: Set<String> = if (storage.mode == Mode.WHITELIST) try {
+                val old = if (storage.provenFile.exists()) storage.provenFile.readLines().filter { it.isNotBlank() }.toSet() else emptySet()
+                val merged = WhiteReserve.mergeProven(old, checks.filter { !it.value.dead }.keys)
+                if (merged != old) storage.provenFile.writeTextAtomic(merged.joinToString("\n") + "\n")
+                merged
+            } catch (_: Throwable) { emptySet() } else emptySet()
             CarryOver.select(
                 prev, freshKeys, seenBefore, todayDate, carryDays, { CheckStore.keyOf(it) },
+                pinned = { k -> k in proven },
                 sourceAlive = { k -> (prevOwners[k]?.let { it in stillListed } ?: true).also { if (!it) droppedGone++ } },
                 alive = { k -> checks[k]?.dead != true },
             )
@@ -503,7 +556,9 @@ class Collector(
             val offlineNow = try { NetHooks.offline() } catch (_: Throwable) { false }
             // путь через VPN закрыт: связь могла вернуться посреди сбора, поэтому не раньше чем через 15 с перед загрузкой проверяем ещё раз
             if (vpnOn && !offlineNow && route.mode() == FetchRoute.Mode.DIRECT_ONLY) controlVpn(route, port, auth!!)
-            val order = route.order(vpnOn && !offlineNow && !vpnUsed)
+            var order = route.order(vpnOn && !offlineNow && !vpnUsed)
+            // при белых списках GitHub напрямую часто закрыт, а через рабочий туннель открывается: такие источники сразу через него (CollectPlan)
+            if (order == FetchRoute.Order.DIRECT_THEN_VPN && CollectPlan.githubViaVpnFirst(storage.mode, url, vpnOn && !offlineNow && !vpnUsed)) order = FetchRoute.Order.VPN_THEN_DIRECT
             var vpnFirstFailed: Fetched? = null
             if (order == FetchRoute.Order.VPN_THEN_DIRECT) {
                 vpnUsed = true
@@ -614,6 +669,7 @@ class Collector(
     private fun httpGet(url: String, proxy: java.net.Proxy? = null, userAgent: String = "Phoenix/1.0", extraHeaders: Map<String, String> = emptyMap(), deadline: Long = Long.MAX_VALUE): Fetched {
         var conn: HttpURLConnection? = null
         val t0 = System.currentTimeMillis()
+        RadioHook.add(RadioCounter.Kind.COLLECT)
         var counted: CountingInput? = null
         var blockedRedirect = false
         return try {
@@ -633,6 +689,7 @@ class Collector(
                 c.setRequestProperty("Accept", "*/*")
                 extraHeaders.forEach { (k, v) -> c.setRequestProperty(k, v) }
                 code = c.responseCode
+                if (code == 429) retryAfterHeader[url] = c.getHeaderField("Retry-After") ?: ""
                 val loc = c.getHeaderField("Location")
                 if (FetchPolicy.isRedirect(code) && loc != null && hops < 5) {
                     val next = URL(URL(current), loc).toString()
@@ -658,6 +715,7 @@ class Collector(
                     }
                     sb.toString()
                 }
+                RadioHook.add(RadioCounter.Kind.COLLECT, bytes = cin.count, requests = 0)
                 if (text.length > 100) Fetched(200, text, etag = c.getHeaderField("ETag").orEmpty(), lastMod = c.getHeaderField("Last-Modified").orEmpty()) else Fetched(200, null)
             } else if (blockedRedirect) {
                 Fetched(0, null, diag = "напрямую: " + FetchFailure.describe("переход на запрещённый адрес", System.currentTimeMillis() - t0, 0))

@@ -55,6 +55,8 @@ object TargetsRunner {
     const val CHECK_TOP = 15
     const val SPEED_TOP = 3
     const val TARGET_POOL = 25
+    /** Сколько серверов проверить для цели с запасом ниже 5 (останавливается, как только набралось [TargetQuota.SATURATED] рабочих). */
+    const val QUOTA_TESTS = 30
     /** Для целей, у которых не нашлось ни одного сервера: шире пул и больше проверок (в белых списках рабочих мало, и нужный может быть глубже). */
     const val TARGET_WIDE_POOL = 90
     const val TARGET_DEEP_TESTS = 36
@@ -74,6 +76,7 @@ object TargetsRunner {
 
     /** Открывается ли адрес без VPN (само приложение исключено из туннеля, поэтому запрос идёт напрямую). */
     private fun directOpens(url: String): Boolean = try {
+        RadioLog.add(RadioCounter.Kind.TARGETS)
         val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
         c.connectTimeout = 6_000
         c.readTimeout = 6_000
@@ -161,7 +164,8 @@ object TargetsRunner {
         // CHECK_TOP разных серверов (а не конфигов): «братья» с одного сервера проверяются по цепочке внутри ServiceChecker
         val topHosts = ranked.map { it.host.ifEmpty { it.link } }.distinct().take(CHECK_TOP).toSet()
         val top = ranked.filter { it.host.ifEmpty { it.link } in topHosts }
-        val services = storage.checkSelection().selected()
+        // шаг 39, п. 2: лучшие живые проверяются на «живой» и витринные сервисы; сервисы целей проверяет запас цели (TargetQuota)
+        val services = ServiceShowcase.pick(storage.checkSelection().selected())
         val checked = ServiceChecker(probe, parallel = GovernedLimits.get(storage).probe(ctx, CheckLimits.parallel(context)), reach = { h, p -> ServerHosts.reach(h, p) }, soft = { l, u -> SpeedRunner.reaches(context, l, u) }, exit = { l -> AutoServices.exitOf(context, storage, l) }, region = { l, u -> SpeedRunner.regionBlocked(context, l, u) }, veto = { l, u -> ServiceVeto(storage.vetoFile).active(l, u) }, inner = CheckLimits.inner(context), note = { storage.log(it) }).check(top.map { it.link }, services, date) { key, res ->
             if (!stale()) checkStore.putAll(mapOf(key to res)) // при смене режима ядро перезапускается: «closed pipe» — не вердикт серверу
         }
@@ -196,10 +200,12 @@ object TargetsRunner {
                 val speed = SpeedRunner.run(context, c.link) ?: continue
                 try { EnergyMeter.of(java.io.File(context.filesDir, "energy.tsv")).addSpeed(speed.bytes, date, System.currentTimeMillis()) } catch (_: Throwable) { }
                 checkStore.putSpeed(key, speed, date, ConfigIdentity.address(c.link))
+                SpeedFill.record(storage, c.identity, NetInfo.label(context), speed.mbps, speed.bytes)
                 history.record(c.identity, ctx, true, speed.mbps)
                 measured++
             }
             notes += "скорость измерена у $measured"
+            try { val more = SpeedFill.fill(context, storage); if (more > 0) notes += "скорость домерена у $more" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) { }
         }
 
         // 3. запасные серверы целей
@@ -256,11 +262,22 @@ object TargetsRunner {
                 }
                 // серверы, через которые нужный сервис (YouTube, Claude…) уже открывался, пробуем первыми, не открывавшийся — последними
                 val svc = ServiceMatch.serviceFor(t.checkUrl, services)
+                // шаг 39, п. 1: у цели держим запас 5–10 свежих рабочих серверов; насыщенную цель на новых живых не проверяем, новую — на 30–50 лучших
+                val fresh = t.realServers.count { TargetQuota.freshOk(checksNow[CheckStore.keyOf(it)], svc?.id, System.currentTimeMillis()) }
+                val quota = TargetQuota.plan(t, fresh, wide.filter { it.alive })
+                storage.log(TargetQuota.line(t.label, quota))
+                if (quota.action == TargetQuota.Action.SKIP || quota.action == TargetQuota.Action.ENOUGH) {
+                    foundN++
+                    showDetail()
+                    continue
+                }
+                val firstPool = if (quota.action == TargetQuota.Action.CHECK_NEW) quota.toCheck else pool
+                val firstTests = if (quota.action == TargetQuota.Action.CHECK_NEW) TargetQuota.NEW_MAX else QUOTA_TESTS
                 // «Auto» — выбор самой подписки, страна выхода у него плавает: для сервисов с проверкой региона (Gemini, ChatGPT…) не годится
                 val geo = GeoGate.applies(t.checkUrl)
                 val skipAuto: (String) -> Boolean = { l -> geo && ServerKind.isFloatingExit(nameOf[l] ?: LinkParser.parse(l)?.title?.let { urlDecode(it) }.orEmpty()) }
                 val cl = { l: List<Candidate> -> concrete(l) }
-                var servers = verifier.verify(t, cl(ServiceMatch.order(ServiceMatch.strict(pool, checksNow, svc), checksNow, svc)), skip = skipAuto)
+                var servers = verifier.verify(t, cl(ServiceMatch.order(ServiceMatch.strict(firstPool, checksNow, svc), checksNow, svc)), maxTests = firstTests, skip = skipAuto, keep = TargetQuota.SATURATED)
                 var tested = verifier.lastTested
                 // цель, для которой недавно ничего не нашлось даже глубоким поиском, не перебирается заново каждый прогон (в логе — 3–5 минут впустую)
                 var paused = servers.isEmpty() && MissBackoff.paused(missMap, t.id, nowMs)

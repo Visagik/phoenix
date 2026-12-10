@@ -108,8 +108,9 @@ class PhoenixWidgetProvider : AppWidgetProvider() {
             v.setTextViewText(
                 R.id.widget_sub,
                 when (status.phase) {
-                    VpnPhase.CONNECTED -> status.note.ifBlank { "Подключено" }
-                    VpnPhase.CONNECTING -> "Подключение…"
+                    // то же состояние, что в уведомлении и плитке (NotifyTone): зелёный — «Работает», остальное — заголовок состояния
+                    VpnPhase.CONNECTED -> if (NotifyTone.of(status) == NotifyTone.GREEN) status.note.ifBlank { tr("Работает") } else tr(NotifyTone.headline(status.phase, status.sub))
+                    VpnPhase.CONNECTING -> tr(NotifyTone.headline(status.phase, status.sub))
                     VpnPhase.ERROR -> "Ошибка подключения"
                     else -> "Выключен"
                 }
@@ -121,6 +122,16 @@ class PhoenixWidgetProvider : AppWidgetProvider() {
                 PendingIntent.getActivity(context, 4, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             )
             v.setTextViewText(R.id.widget_smart, if (on) "Не работает ›" else "")
+            v.setTextViewText(R.id.widget_slow, if (on) tr("Медленно ›") else "")
+            if (on) {
+                v.setOnClickPendingIntent(
+                    R.id.widget_slow,
+                    PendingIntent.getService(
+                        context, 10, Intent(context, PhoenixVpnService::class.java).setAction(PhoenixVpnService.ACTION_SLOW),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                )
+            }
             if (on) {
                 v.setOnClickPendingIntent(
                     R.id.widget_smart,

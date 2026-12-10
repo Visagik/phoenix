@@ -66,6 +66,24 @@ if [ "$FINAL" = 1 ]; then
   else
     echo "пропущено: git недоступен (проверить git ls-files вручную)"
   fi
+  # ключи и пароли: файлы ключей не в git (на диске у владельца keystore.properties лежит, это задумано), но игнорируются;
+  # публичные родословная и отпечатки, наоборот, должны быть в git
+  if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; then
+    tracked_keys=$(git ls-files | grep -E '\.jks$|\.keystore$|(^|/)keystore\.properties$' || true)
+    [ -z "$tracked_keys" ] && ok "git: нет .jks, .keystore, keystore.properties" || bad "в git лежат файлы ключей: $(echo "$tracked_keys" | tr '\n' ' ')"
+    if git check-ignore -q keystore.properties && git check-ignore -q phoenix-release.jks && git check-ignore -q ключ.keystore; then
+      ok ".gitignore закрывает keystore.properties, *.jks и *.keystore"
+    else
+      bad ".gitignore не закрывает keystore.properties, *.jks или *.keystore"
+    fi
+    for k in keys/phoenix.lineage keys/FINGERPRINTS.txt; do
+      git ls-files --error-unmatch "$k" >/dev/null 2>&1 && ok "git: $k на месте" || bad "в git нет $k (публичный файл, должен лежать в репозитории)"
+    done
+  else
+    echo "пропущено: git недоступен (проверить файлы ключей, .gitignore и keys/ вручную)"
+  fi
+  pass_lines=$(grep -rIEn 'pass:[^[:space:]`"]+' --include='*.md' --include='*.sh' --include='*.kts' --include='*.kt' --include='*.yml' --include='*.properties' --include='*.txt' . 2>/dev/null | grep -v '^./tools/release-check.sh' | grep -v 'pass:android' | grep -v '/build/' || true)
+  [ -z "$pass_lines" ] && ok "нет строк pass: с настоящими паролями (кроме публичного android)" || bad "строки pass: с возможным паролем: $(echo "$pass_lines" | cut -d: -f1,2 | tr '\n' ' ')"
 fi
 
 echo

@@ -84,7 +84,7 @@ object UpdateChecker {
             val local = currentVersion(context)
             // до показа уведомления выясняем, встанет ли обновление поверх; без отпечатка в описании сохраняем прежний вывод по той же версии
             settings.updateReinstall = UpdateCheck.isNewer(rel.tag, local) && when {
-                rel.signingSet.isNotEmpty() -> ReinstallPlan.neededByRelease(AppSigning.ownCerts(context), rel.signingSet)
+                rel.signingSet.isNotEmpty() -> ReinstallPlan.neededByRelease(AppSigning.ownCerts(context), rel.signingSet, LiteProfile.ON)
                 else -> prevTag == rel.tag && settings.updateReinstall
             }
             if (notify && UpdateCheck.shouldNotify(rel.tag, local, settings.updateNotified)) {

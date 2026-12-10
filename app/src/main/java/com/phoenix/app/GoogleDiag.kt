@@ -77,7 +77,13 @@ object GoogleDiag {
  * Ограничитель автоматической смены сервера по итогам проверки Google: не больше [max] смен за [windowMs],
  * иначе при отсутствии подходящих выходов Phoenix перебирал бы серверы без конца (журнал 07.11: смена каждые 10–15 с, а сервис всё равно закрыт).
  */
-class AutoVetoGate(private val max: Int = 3, private val windowMs: Long = 30 * 60_000L) {
+class AutoVetoGate(private val max: Int = MAX_SWAPS, private val windowMs: Long = WINDOW_MS) {
+    companion object {
+        /** Шаг 39, п. 5: не больше 2 автоматических смен ради одного сервиса за 15 минут. */
+        const val MAX_SWAPS = 2
+        const val WINDOW_MS = 15 * 60_000L
+    }
+
     private val times = ArrayList<Long>()
 
     @Synchronized fun allow(now: Long): Boolean {

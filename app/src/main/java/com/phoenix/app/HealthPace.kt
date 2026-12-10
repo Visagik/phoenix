@@ -22,7 +22,11 @@ object HealthPace {
     /** Заряд низкий и телефон не на зарядке (или включена экономия): пока спокойно, проверяем не чаще, чем раз в 90 с. */
     fun lowBattery(percent: Int, charging: Boolean, powerSave: Boolean): Boolean = !charging && (powerSave || percent in 0 until LOW_BATTERY_PCT)
 
-    fun nextDelay(screenOn: Boolean, failures: Int, calmStreak: Int, hot: Boolean = false, lowBattery: Boolean = false, mobile: Boolean = false): Long {
+    /** Сети нет, проверки на паузе: цикл просыпается редко, возобновляет работу сигнал системы (страховка на случай, если он потерян). */
+    const val NO_NETWORK_MS = 300_000L
+
+    fun nextDelay(screenOn: Boolean, failures: Int, calmStreak: Int, hot: Boolean = false, lowBattery: Boolean = false, mobile: Boolean = false, noNetwork: Boolean = false): Long {
+        if (noNetwork) return NO_NETWORK_MS
         val d = when {
             failures > 0 && !screenOn && mobile -> SCREEN_OFF_MOBILE_FAIL_MS
             failures > 0 -> BASE_MS

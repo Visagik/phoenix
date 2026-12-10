@@ -24,20 +24,62 @@ data class SourceStat(val url: String, val total: Int, val alive: Int, val dead:
  * Конфиг опознаётся тем же коротким ключом, что и в файле проверок (хеш личности: протокол + имя).
  */
 object SourceStats {
-    /** Короткое имя источника для журнала: хост и первая часть пути (владелец на GitHub); ключи подписок и длинные токены в журнал не попадают. */
-    fun shortName(url: String): String {
+    private fun tokenLike(s: String) = s.length > 20 || (s.length > 12 && s.any { it.isDigit() } && s.any { it.isLetter() })
+
+    /** Хосты, где в пути есть владелец и репозиторий; значение — сколько сегментов пропустить до владельца (gitverse: `api/repos/`, gitflic: `project/`). */
+    private val REPO_HOSTS = mapOf(
+        "gitverse.ru" to 2, "hub.mos.ru" to 0, "gitflic.ru" to 1, "gitlab.com" to 0, "github.com" to 0, "raw.githubusercontent.com" to 0, "gist.githubusercontent.com" to 0,
+    )
+
+    /**
+     * Короткое имя источника для журнала и «Аудита» (шаг 40, п. 5). Для известных хостингов — `хост/владелец/репо/файл`, чтобы разные источники
+     * одного владельца не сливались (файл — последняя часть пути без расширения, для `?file=` — значение). Ключи подписок и длинные
+     * токены в имя не попадают. [full] — добавить и промежуточные части пути (для различения совпавших имён).
+     */
+    fun shortName(url: String, full: Boolean = false): String {
         val noScheme = url.substringAfter("://", url)
         val host = noScheme.substringBefore('/').substringBefore('?').substringAfterLast('@')
-        val first = noScheme.substringAfter('/', "").substringBefore('/').substringBefore('?')
-        val tokenLike = first.length > 20 || (first.length > 12 && first.any { it.isDigit() } && first.any { it.isLetter() })
-        return if (first.isEmpty() || tokenLike) host else "$host/$first"
+        val pathPart = noScheme.substringAfter('/', "").substringBefore('?').substringBefore('#')
+        val query = noScheme.substringAfter('?', "").substringBefore('#')
+        val segs = pathPart.split('/').filter { it.isNotEmpty() }
+        val skip = REPO_HOSTS.entries.firstOrNull { host == it.key || host.endsWith("." + it.key) }?.value
+        if (skip != null && segs.size >= skip + 2 && !tokenLike(segs[skip])) {
+            val owner = segs[skip]
+            val repo = segs[skip + 1]
+            val rest = segs.drop(skip + 2)
+            val fileQ = query.split('&').firstOrNull { it.startsWith("file=") }?.substringAfter('=')?.substringAfterLast('/')?.substringBeforeLast('.')
+            val file = fileQ?.takeIf { it.isNotEmpty() } ?: rest.lastOrNull()?.substringBeforeLast('.')?.takeIf { it.isNotEmpty() && !tokenLike(it) }
+            val middle = if (full) rest.dropLast(if (fileQ == null && file != null) 1 else 0).filter { !tokenLike(it) } else emptyList()
+            return (listOf(host, owner, repo) + middle + listOfNotNull(file)).joinToString("/")
+        }
+        val first = segs.firstOrNull() ?: ""
+        return if (first.isEmpty() || tokenLike(first)) host else "$host/$first"
+    }
+
+    /** Имена списка источников, уникальные в его пределах: совпавшие получают промежуточные части пути, потом номер. */
+    fun shortNames(urls: List<String>): Map<String, String> {
+        val distinct = urls.distinct()
+        val base = distinct.associateWith { shortName(it) }
+        val dup = base.values.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+        val out = LinkedHashMap<String, String>()
+        for (u in distinct) out[u] = if (base.getValue(u) in dup) shortName(u, full = true) else base.getValue(u)
+        // всё ещё одинаковые (полностью совпали после урезания) — добавляем номер
+        val seen = HashMap<String, Int>()
+        for (u in distinct) {
+            val n = out.getValue(u)
+            val k = (seen[n] ?: 0) + 1
+            seen[n] = k
+            if (k > 1) out[u] = "$n#$k"
+        }
+        return out
     }
 
     /** Строка для журнала: источники по убыванию числа живых («host/owner 19% (12/63)»), без проверенных — «?». */
     fun summaryLine(stats: List<SourceStat>, limit: Int = 8): String {
         val shown = stats.sortedWith(compareByDescending<SourceStat> { it.alive }.thenByDescending { it.percent }).take(limit)
+        val names = shortNames(stats.map { it.url })
         return shown.joinToString(" · ") { st ->
-            shortName(st.url) + " " + (if (st.checked == 0) "?" else "${st.percent}% (${st.alive}/${st.checked})")
+            (names[st.url] ?: shortName(st.url)) + " " + (if (st.checked == 0) "?" else "${st.percent}% (${st.alive}/${st.checked})")
         }
     }
 

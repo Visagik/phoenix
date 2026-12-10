@@ -40,9 +40,10 @@ object CarryOver {
         days: Int,
         keyOf: (String) -> String,
         sourceAlive: (String) -> Boolean = { true },
+        /** Проверенные в белых: срок и «источник удалён» к ним не применяются (шаг 38, п. 7); мёртвыми по проверкам они быть могут. */
+        pinned: (String) -> Boolean = { false },
         alive: (String) -> Boolean,
     ): List<String> {
-        if (days <= 0) return emptyList()
         val taken = HashSet<String>()
         val out = ArrayList<String>()
         for (raw in prevLines) {
@@ -50,10 +51,12 @@ object CarryOver {
             if (!line.contains("://") || line.startsWith("#")) continue
             val key = keyOf(line)
             if (key in newKeys || !taken.add(key)) continue
+            val keep = pinned(key)
+            if (days <= 0 && !keep) continue
             // нет отметки (первый запуск после обновления) — считаем, что видели сегодня: срок пойдёт с этого сбора
             val last = seen[key] ?: today
-            if (last.plusDays(days.toLong()).isBefore(today)) continue
-            if (!sourceAlive(key)) continue
+            if (!keep && last.plusDays(days.toLong()).isBefore(today)) continue
+            if (!keep && !sourceAlive(key)) continue
             if (!alive(key)) continue
             out += line
         }
